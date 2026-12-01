@@ -49,7 +49,9 @@ there: `automerge` waits for its gate here as everywhere.
 
 **Money never skips its gate.** `[delivery] guarded` lists the paths of a project that
 transact money -- order placement, a bet slip. A PR touching one waits for a green gate
-however it is labelled, and still merges itself once it has one (`guarded_paths`).
+however it is labelled, and still merges itself once it has one (`guarded_paths`). The
+PR gate cannot read those paths, so it skips a money PR nothing labelled, and the queue
+labels it and starts its gate instead (`request_gate`).
 
 **Everything it merges it also gets checked.** A merge made with `GITHUB_TOKEN` raises no
 `push`, so without `dispatch_gate` the only run a bot merge ever got was the fix pass's
@@ -119,6 +121,23 @@ GATE_WORKFLOW = "PR Gate"
 # opted out of this PR reports, and treating either as a failure would block every repo
 # whose gate has a conditional job.
 PASSING_CONCLUSIONS = ("success", "skipped", "neutral")
+
+# The jobs of `dependabot-automerge.yml`, which report as check runs on the same head as
+# the gate but judge nothing about the code. Reading them as evidence wedged every
+# Dependabot PR: opening one raises several `pull_request` events at once, the drain's
+# `merge-queue` group cancels the queued extras, and each later sweep then refused the
+# PR on "Drain the merge queue (cancelled)" -- its own sibling -- forever. A drain started
+# by a PR event also sees itself `in_progress` on that head. `test_merge_dependabot_prs`
+# holds this set to the workflow's job names.
+OWN_JOBS = frozenset(
+    {
+        "Label for automerge",
+        "Merge if PR Gate passed",
+        "Drain the merge queue",
+        "Tidy, then gate what landed",
+        "Advance green",
+    }
+)
 
 # How many open PRs to scan. A repo with more open PRs than this simply reconciles the
 # first page and picks the rest up on the next pass -- the sweep is idempotent, so a
@@ -200,10 +219,14 @@ def blocking_checks(repo: str, sha: str, run) -> list[str]:
     scan -- and a green `PR Gate` says nothing about it. The event-driven job merges on
     the gate alone, which is right for it: it fires *because* the gate completed and has
     no other moment to wait for. A scheduled pass has no such excuse.
+
+    This workflow's own jobs (`OWN_JOBS`) are not evidence either way and are passed over.
     """
     payload = gh_json(f"repos/{repo}/commits/{sha}/check-runs?per_page=100", run) or {}
     blocking = []
     for check in payload.get("check_runs") or []:
+        if check.get("name") in OWN_JOBS:
+            continue
         if check.get("status") != "completed":
             blocking.append(f"{check.get('name')} (still {check.get('status')})")
         elif check.get("conclusion") not in PASSING_CONCLUSIONS:
@@ -316,6 +339,29 @@ def dispatch_gate(repo: str, branch: str, run) -> None:
         )
     except GhError as refused:
         print(f"Could not start {GATE_WORKFLOW} on {branch}: {refused}")
+
+
+def request_gate(repo: str, pr: dict, run) -> str:
+    """Label a money PR `automerge` and start its gate on its branch; what was done.
+
+    The PR gate runs on a PR only when the PR waits for one (`sync-devkit.PR_GATE_RUNS_IF`),
+    and it cannot read `[delivery] guarded`, so a money PR opened with no label -- by
+    Claude Code's built-in `/ship` -- got a run whose jobs all skipped, and would wait for a
+    gate nothing starts. The label is what this asks once by: a PR carrying it is not asked
+    again, and its next push gates itself. `gate_passed` takes the dispatched run, which
+    ran on the PR's own head branch. Each failure is said and costs a later drain's retry.
+    """
+    number = int(pr.get("number") or 0)
+    branch = str((pr.get("head") or {}).get("ref") or "")
+    path = f"repos/{repo}/issues/{number}/labels"
+    try:
+        gh(["api", "--method", "POST", path, "-f", f"labels[]={AUTOMERGE_LABEL}"], run)
+    except GhError as refused:
+        return f"could not label it {AUTOMERGE_LABEL}: {refused}"
+    if not branch:
+        return f"labelled {AUTOMERGE_LABEL}, with no head branch to start its gate on"
+    dispatch_gate(repo, branch, run)
+    return f"labelled {AUTOMERGE_LABEL} and its gate started on {branch}"
 
 
 def project_settings(root: Path = REPO_ROOT) -> dict:
@@ -447,10 +493,29 @@ def verdict(
     # what defuses a stray human commit on the branch, not the author field.
     labels = labels_of(pr)
     unlabelled = queue and ships_unlabelled(pr)
+    if why := unready(pr, labels, unlabelled):
+        return False, why
+    if not (queue and (MERGE_NOW_LABEL in labels or unlabelled)):
+        return gate_verdict(repo, pr, run, env_sha)
+    number = int(pr.get("number") or 0)
+    touched = guarded_paths(pr_files(repo, number, run), guarded) if guarded else []
+    if touched:
+        should_merge, why = gate_verdict(repo, pr, run, env_sha)
+        if not should_merge and AUTOMERGE_LABEL not in labels:
+            why += f"; {request_gate(repo, pr, run)}"
+        return should_merge, f"it touches guarded {touched[0]}, so it waits for its gate: {why}"
+    if MERGE_NOW_LABEL in labels:
+        return True, f"labelled {MERGE_NOW_LABEL}: its checks run after it lands"
+    return True, "a direct project's PR, unheld: its checks run after it lands"
+
+
+def unready(pr: dict, labels: set[str] | list[str], unlabelled: bool) -> str:
+    """Why `pr` may not merge by any route -- unlabelled, a draft, not known-mergeable --
+    or "" when it may go on to its gate or its label."""
     if not unlabelled and not any(label in labels for label in MERGE_LABELS):
-        return False, f"not labelled {AUTOMERGE_LABEL!r} (unclassified, or held for review)"
+        return f"not labelled {AUTOMERGE_LABEL!r} (unclassified, or held for review)"
     if pr.get("draft"):
-        return False, "still a draft"
+        return "still a draft"
     # Anything but an explicit `true` declines. `false` is a conflict; `null` means GitHub
     # has not finished computing the merge commit yet, which is a "come back later" rather
     # than a refusal -- and the next hourly pass is exactly that. Testing `is False` here
@@ -458,17 +523,8 @@ def verdict(
     # GitHub, yet knows whether the merge is clean.
     if pr.get("mergeable") is not True:
         state = pr.get("mergeable_state") or "undecided"
-        return False, f"not known-mergeable ({state})"
-    if not (queue and (MERGE_NOW_LABEL in labels or unlabelled)):
-        return gate_verdict(repo, pr, run, env_sha)
-    number = int(pr.get("number") or 0)
-    touched = guarded_paths(pr_files(repo, number, run), guarded) if guarded else []
-    if touched:
-        should_merge, why = gate_verdict(repo, pr, run, env_sha)
-        return should_merge, f"it touches guarded {touched[0]}, so it waits for its gate: {why}"
-    if MERGE_NOW_LABEL in labels:
-        return True, f"labelled {MERGE_NOW_LABEL}: its checks run after it lands"
-    return True, "a direct project's PR, unheld: its checks run after it lands"
+        return f"not known-mergeable ({state})"
+    return ""
 
 
 def gate_verdict(repo: str, pr: dict, run, env_sha: str) -> tuple[bool, str]:
