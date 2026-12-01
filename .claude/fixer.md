@@ -70,7 +70,9 @@ the backgrounded wait is the call it will stop again: one bounded foreground wai
 what is left, and it is not a poll.
 
 Diagnosing a failure and asking once are not polling; the waste begins at the *second*
-identical poll.
+identical poll. To read a run's failed jobs by hand, use
+`python "$DEVKIT_DIR/scripts/gate_evidence.py" log <run-id> --repo-dir .`: `gh run view
+--log-failed` refuses a run while any job in it is still going.
 
 **"No checks reported" has causes needing opposite responses.** Ask once, after a push —
 `gh pr view <N> --json mergeStateStatus,statusCheckRollup` — and read the answer against

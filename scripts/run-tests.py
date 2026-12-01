@@ -616,7 +616,7 @@ def _run_whole(cmd: list[str], targets: list[str], only: bool) -> int:
     failures = [run_pytest(cmd + group) for group in groups]
     if not targets and harness_tier(REPO_ROOT, "desktop"):
         failures.append(run_desktop(REPO_ROOT))
-    return _finish(failures)
+    return _finish(failures, scope_note(groups))
 
 
 def _plan_changed(root: Path) -> tuple[list[str], list[str], list[str], bool] | None:
@@ -649,25 +649,43 @@ def _run_planned(
         ARTIFACT.write_text("", encoding="utf-8")
         print("run-tests: nothing to run (artifact cleared)")
         return 0
-    failures = [*failures, *(run_pytest(cmd + group) for group in by_test_root(targets))]
+    groups = by_test_root(targets)
+    failures = [*failures, *(run_pytest(cmd + group) for group in groups)]
     if front:
         failures = [*failures, run_vitest(front, REPO_ROOT)]
     if desktop:
         failures = [*failures, run_desktop(REPO_ROOT)]
-    return _finish(failures)
+    return _finish(failures, scope_note(groups))
 
 
-def _finish(failures: list[str]) -> int:
+def scope_note(groups: list[list[str]]) -> str:
+    """What every pytest run of this invocation covered, for its last line.
+
+    The project's tests and the vendored tier run as separate pytest processes, and each
+    prints its own command and timings, so the tail of a run shows only the last one: a
+    fixer read `... | tail -6` naming three `scripts/hooks/tests` contract files as "ran
+    only the contract tests" and re-ran its changed `tests/` files by hand in one pytest
+    with the vendored tier, which then failed on the shared `conftest` (social-scraper,
+    33cb783f). The closing line counts all of them.
+    """
+    if any(not group for group in groups):
+        return "the whole suite"
+    files = [arg for group in groups for arg in group if arg.split("::")[0].endswith(".py")]
+    return f"{len(files)} test file(s) in {len(groups)} pytest run(s)"
+
+
+def _finish(failures: list[str], scope: str = "") -> int:
     """Write the artifact for what failed -- an empty text is a pass -- and the exit code."""
     failures = [text for text in failures if text]
+    ran = f", {scope}" if scope else ""
     if not failures:
         # Clear on pass, so a stale artifact never sends the next agent chasing a
         # failure that is already fixed.
         ARTIFACT.write_text("", encoding="utf-8")
-        print(f"run-tests: passed (artifact cleared: {ARTIFACT.relative_to(REPO_ROOT)})")
+        print(f"run-tests: passed{ran} (artifact cleared: {ARTIFACT.relative_to(REPO_ROOT)})")
         return 0
     ARTIFACT.write_text("\n\n".join(failures) + "\n", encoding="utf-8")
-    print(f"run-tests: FAILED — details in {ARTIFACT.relative_to(REPO_ROOT)}")
+    print(f"run-tests: FAILED{ran} — details in {ARTIFACT.relative_to(REPO_ROOT)}")
     return 1
 
 

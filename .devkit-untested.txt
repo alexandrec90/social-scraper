@@ -75,6 +75,7 @@ scripts/run-tests.py::rerun_in_tree_venv
 scripts/run-tests.py::run_desktop
 scripts/run-tests.py::run_pytest
 scripts/run-tests.py::run_vitest
+scripts/run-tests.py::scope_note
 scripts/run-tests.py::sdk_listed
 scripts/run-tests.py::tests_for
 scripts/run-tests.py::vitest_related
@@ -87,6 +88,7 @@ scripts/sync-codex-hooks.py::is_redundant_handler
 scripts/sync-codex-hooks.py::port_handler
 scripts/sync-codex-hooks.py::root_expression
 scripts/sync-devkit.py::never_on_pr
+scripts/sync-devkit.py::pin_dotenv_install
 scripts/sync-devkit.py::receipt_retired_present
 scripts/sync-devkit.py::remove_retired
 scripts/sync-devkit.py::retired_present
