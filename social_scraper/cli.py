@@ -32,6 +32,8 @@ hn-import PATH...     backfill Hacker News from open-index/hacker-news Parquet f
                       folders of them); keeps only items naming an explicit $TICKER
 sports-sync [KEY...]  re-read the named leagues (default: all) from Wikidata now; the
                       outcome goes to logs/sports-sync.json, and any failure exits 1
+dashboard [--port N]  serve a read-only page of what has been scraped on 127.0.0.1
+                      (default 8002); devkit's dashboard gateway runs it on demand
 
 `scrape` exits 1 when the cycle failed -- the database unreachable, a browser crash, a
 platform erroring, a failed export -- and 0 otherwise. A platform deliberately left alone
@@ -58,7 +60,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from social_scraper import backfill, scratch, watchdog
+from social_scraper import backfill, dashboard, scratch, watchdog
 from social_scraper.archive import lens
 from social_scraper.archive.store import LocalStore, ObjectStore, stores_for
 from social_scraper.bluesky import dumps as bluesky_dumps
@@ -102,6 +104,9 @@ from social_scraper.symbols.universe import Universe
 from social_scraper.x import tweet_dumps
 
 LOGIN_URLS = {REDDIT: "https://www.reddit.com/login/", X: "https://x.com/i/flow/login"}
+# devkit's `app` port for this project (base 8000 + slot 2 in its ports.toml). Under the
+# gateway the command is given a free port instead; this is for running it by hand.
+DASHBOARD_PORT = 8002
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -138,6 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
         imp.add_argument("--local-only", action="store_true")
         imp.add_argument("--dry-run", action="store_true")
     sub.add_parser("sports-sync").add_argument("leagues", nargs="*", metavar="KEY")
+    sub.add_parser("dashboard").add_argument("--port", type=int, default=DASHBOARD_PORT)
     return parser
 
 
@@ -487,6 +493,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Sign in to {args.platform} in the window that opens, then close it.")
         open_for_login(
             settings.profile_dir(args.platform), settings.browser_channel, LOGIN_URLS[args.platform]
+        )
+        return 0
+    if args.command == "dashboard":
+        dashboard.serve(
+            dashboard.dashboard_engine(settings.database_url), settings.logs_dir, args.port
         )
         return 0
     engine = repository.make_engine(settings.database_url)
