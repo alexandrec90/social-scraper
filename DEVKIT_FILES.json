@@ -1,11 +1,11 @@
 {
-  "devkit_tag": "v0.11.107",
+  "devkit_tag": "v0.11.109",
   "files": {
     ".claude/engineering-evidence.md": "c0cc4b984fe4c0f211ab848b23126a458f2a0d49c557524f64cc805a3c451827",
     ".claude/fixer.md": "57aa8e918cc8d2612720a1c39d30b86d645beb9923547fad0a6002e28590618f",
-    ".claude/hooks/session-start.sh": "4f24e041227b901c6bd50b4ad2e2d3c10a67aed1037807b2a749625de86da98a",
+    ".claude/hooks/session-start.sh": "b24d6984809d5ae04ef36aa16a1dea0fbfd11c6b2f70c7d2ed3c935e312a4de2",
     ".claude/rules/authoring.md": "6b2ac11c4fbfe094c1c7b4fa64406d8a5af6fef57467090848c3983dd076ea11",
-    ".claude/rules/engineering.md": "8d28a7918ae0ba5948ee854ea8dd2f70037ed77fac22f188c9dcee45d62a95d9",
+    ".claude/rules/engineering.md": "453442db9661fba16a3c083bbdd1dbd1b2f1518952fbcea6c39e36e20820a4f5",
     ".claude/rules/local-e2e.md": "95965b96cda670ec9205f309f7b19eb847604f94e887487dfc254a7bdd695a2f",
     ".claude/rules/session-scope.md": "5870768e8eb7d1c67aeb8a55368c5df0f95f063ba5cba4cbd028892994ea2d1c",
     ".claude/ship-intent.md": "7765407da61e3a5fe8bdd416d192fb020eef332d24b695eacbf3b7169a4c4b24",
@@ -88,7 +88,7 @@
     "scripts/ship.py": "9e83cea1f817115c27e32abb243f3bd120b27a5d78e3c62d114e09f4141db3cf",
     "scripts/sync-codex-context.py": "1c71032db6058751ef56514b831cda9bd5faa72a470256b3b7ac84cb9208ff00",
     "scripts/sync-codex-hooks.py": "6ab071f00922cef0a62bacd2b98583cdb49dd532b1046048b3bca74442d6feb8",
-    "scripts/sync-devkit.py": "2f4d8ebf8641ba2cb85de1175c550439b102d457a27723d3d8b73e0cf2d7b1f2",
+    "scripts/sync-devkit.py": "ecd9d34ba2e8def1fc931d0a6a050538206702cac684e30641de2fb990865d18",
     "scripts/task_branch.py": "5860c09a478c96c18e9f1f508c4f10a3e9f9963b473ff56f9b799801ce1ef80d",
     "scripts/tidy-main.py": "ca50160ab62d12868dd208336fc951b30d9328b52e37b9b4603e0df963eec64c"
   },
