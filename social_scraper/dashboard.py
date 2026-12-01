@@ -179,7 +179,7 @@ def respond(path: str, take: Snapshot) -> tuple[int, str, bytes]:
 
 def make_handler(take: Snapshot) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 - http.server's method name
+        def do_GET(self) -> None:
             status, content_type, body = respond(self.path, take)
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -188,7 +188,7 @@ def make_handler(take: Snapshot) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - base signature
+        def log_message(self, format: str, *args: Any) -> None:
             log.debug("%s %s", self.address_string(), format % args)
 
     return Handler
