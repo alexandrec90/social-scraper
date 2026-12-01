@@ -148,7 +148,7 @@ def snapshot(engine: Engine, logs_dir: Path, now: datetime) -> dict[str, Any]:
     """Everything `/api/snapshot` answers. Raises `SQLAlchemyError` when the db does."""
     with engine.connect() as conn:
         trending = repository.trending_symbols(conn, now - timedelta(days=1), TRENDING_LIMIT)
-        body = {
+        body: dict[str, Any] = {
             "generatedAt": now.isoformat(),
             "platforms": platform_rows(conn, now),
             "tables": repository.table_counts(conn),

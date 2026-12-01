@@ -240,6 +240,61 @@ def test_server_answers_over_http(engine, tmp_path):
         server.server_close()
 
 
+class _FakeServer:
+    """Stands in for `ThreadingHTTPServer`: records the bind and the calls, serves nothing."""
+
+    def __init__(self, address, handler, *, fail=False):
+        self.address, self.handler, self.fail = address, handler, fail
+        self.served = self.closed = False
+
+    def serve_forever(self):
+        self.served = True
+        if self.fail:
+            raise KeyboardInterrupt
+
+    def server_close(self):
+        self.closed = True
+
+
+def test_serve_binds_localhost_on_the_port_and_answers_snapshots(
+    monkeypatch, engine, tmp_path, capsys
+):
+    servers = []
+    monkeypatch.setattr(
+        dashboard,
+        "ThreadingHTTPServer",
+        lambda address, handler: servers.append(_FakeServer(address, handler)) or servers[-1],
+    )
+    dashboard.serve(engine, tmp_path, 5555)
+    (server,) = servers
+    assert server.address == (dashboard.HOST, 5555)
+    assert server.served and server.closed
+    assert "http://127.0.0.1:5555/" in capsys.readouterr().out
+    status, _, body = dashboard.respond("/api/snapshot", _take_from(server.handler))
+    assert status == 200
+    assert json.loads(body)["platforms"] == []
+
+
+def test_serve_closes_the_socket_when_serving_stops(monkeypatch, engine, tmp_path):
+    servers = []
+    monkeypatch.setattr(
+        dashboard,
+        "ThreadingHTTPServer",
+        lambda address, handler: (
+            servers.append(_FakeServer(address, handler, fail=True)) or servers[-1]
+        ),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        dashboard.serve(engine, tmp_path, 5555)
+    assert servers[0].closed
+
+
+def _take_from(handler):
+    """The snapshot callable a `make_handler` class closes over."""
+    (cell,) = handler.do_GET.__closure__
+    return cell.cell_contents
+
+
 # --- the CLI ---------------------------------------------------------------------------
 
 
