@@ -48,7 +48,7 @@ jobs:
           repository: alexandrec90/devkit
           # Pin a tag, never @main — one bad devkit commit must not redden every
           # consuming repo at once.
-          ref: v0.11.107
+          ref: v0.11.111
           path: .devkit-src
       # Not `./.github/actions/setup-python-env` yet: `sync-devkit.py` is stdlib-only by
       # contract precisely so the drift check can run before any environment exists, and
@@ -100,8 +100,9 @@ jobs:
         run: |
           curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash \
             | bash -s -- latest /usr/local/bin
-          curl -sSfL https://raw.githubusercontent.com/dotenv-linter/dotenv-linter/master/install.sh \
-            | sh -s -- -b /usr/local/bin
+          curl -sSfL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/dotenv-linter.tgz" \
+            https://github.com/dotenv-linter/dotenv-linter/releases/download/v4.0.0/dotenv-linter-linux-x86_64.tar.gz
+          sudo tar -xzf "$RUNNER_TEMP/dotenv-linter.tgz" -C /usr/local/bin dotenv-linter
       - name: Lint
         if: ${{ !cancelled() && steps.linters.outcome == 'success' }}
         run: uv run python scripts/lint-all.py
