@@ -29,7 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 # Vendored stdlib module, importable only by the path set above, and outside mypy's
 # scope by pyproject's `exclude`, so mypy cannot resolve it from here.
-import dashboard_tests  # type: ignore[import-not-found]  # noqa: E402
+import dashboard_tests  # type: ignore[import-not-found]  # outside mypy  # noqa: E402 - path set above
 
 # Enough rows that a snapshot does real work, few enough for the default suite.
 SEEDED_POSTS = 300
