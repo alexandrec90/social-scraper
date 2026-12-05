@@ -61,6 +61,8 @@ pythonpath = ["scripts/pytest-plugins"]
 markers = [
   "local: needs this workstation itself (a signed-in browser profile, its accounts); run by scripts/e2e.py only",
   "ci_e2e: end to end on what a hosted ubuntu-latest runner has (Google Chrome, the public network); run by scripts/e2e.py --ci, the PR Gate's E2E job",
+  "dashboard_e2e: the dashboard served over real HTTP (.claude/rules/dashboards.md); runs in the default suite",
+  "dashboard_perf: every request a dashboard page load makes answers within [dashboard] budget_ms; runs in the default suite",
 ]
 
 [tool.mypy]
