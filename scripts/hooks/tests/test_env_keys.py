@@ -151,10 +151,11 @@ def test_main_set_from_stdin_never_echoes(tmp_path, capsys):
 
 def test_main_set_from_env(tmp_path, monkeypatch, capsys):
     path = tmp_path / ".env"
-    monkeypatch.setenv("SRC_VALUE", "v1")
+    # A value no tmp_path can contain: pytest's random lowercase dir names once held "v1".
+    monkeypatch.setenv("SRC_VALUE", "SECRETVALUE")
     assert env.main(["--file", str(path), "set", "K", "--from-env", "SRC_VALUE"]) == 0
-    assert path.read_text(encoding="utf-8") == "K=v1\n"
-    assert "v1" not in capsys.readouterr().out
+    assert path.read_text(encoding="utf-8") == "K=SECRETVALUE\n"
+    assert "SECRETVALUE" not in capsys.readouterr().out
 
 
 def test_main_set_from_an_unset_variable_fails(tmp_path, monkeypatch, capsys):
