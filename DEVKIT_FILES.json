@@ -1,5 +1,5 @@
 {
-  "devkit_tag": "v0.11.117",
+  "devkit_tag": "v0.11.118",
   "files": {
     ".claude/engineering-evidence.md": "c0cc4b984fe4c0f211ab848b23126a458f2a0d49c557524f64cc805a3c451827",
     ".claude/fixer.md": "fd35a14b7d6ab089d1f2afbd5b367e427d590415592fa2b6ab3306ba5bc2277c",
@@ -33,7 +33,7 @@
     "scripts/hooks/stop.py": "fe5fbd0e5c7dcf83ba1c3f47be96bbd3859860eba210001e307485624989e25c",
     "scripts/hooks/stop_session.py": "f10c1b96e736153e8db8ebd1b570ef2f814741cd6037f33d655ef4766bb682e7",
     "scripts/hooks/structure_baseline.py": "440e7a3287176fa82dd28682395f9dd80c4d8603dff18841e2bb4055fd07b6a6",
-    "scripts/hooks/structure_check.py": "c0f587813fa3a37574916a11bbfa0f89356cbc3717578712fbee2adaa49baf5a",
+    "scripts/hooks/structure_check.py": "2049abb70e6332a02762ccea2ede5390ed24c7f63585949c9498a55f3f5109c9",
     "scripts/hooks/structure_scan.py": "0f3f2dcc8a8f2d6c2659d93fafb97395e4e563f660e404187c1f2b4741831b40",
     "scripts/hooks/tests/conftest.py": "4f502cb06a84845a4817adcac02a31c6ac528a3bc63a794367f385c767f7330d",
     "scripts/hooks/tests/test_ci_workflow_contract.py": "1d60d8558bdb5f211444d7bd579cd4f902347f51bfc8ce473f24dd33db86d506",
@@ -68,7 +68,7 @@
     "scripts/hooks/tests/test_stop.py": "b1dcabdd203c2e048357d12792f47891c3c8d069417cceeee584d6c27bb6eefa",
     "scripts/hooks/tests/test_stop_session.py": "adf05353d474dd977941f6372efc6b4395538e0312ff27033e43b440522aeb0f",
     "scripts/hooks/tests/test_structure_baseline.py": "df2b3f10392f799d230ae0f6ab4496f2e904db54eb370727bbb61fde5f4154db",
-    "scripts/hooks/tests/test_structure_check.py": "6a2939d25ef77197851237b5455bc74752405a3902e77b00272f5c76fc095964",
+    "scripts/hooks/tests/test_structure_check.py": "601818b79431ed825aaa6ebdd81ae902ea04a98a039741e2d238fe36a1b0cad5",
     "scripts/hooks/tests/test_structure_scan.py": "47571e452af7a459d74aaa9e8530ce9ac681159fdfc03abfe957218391d8a475",
     "scripts/hooks/tests/test_sync_codex_context.py": "49fd3c170c5a442317b1a0e6b3bae45185f0e8c757164800187e9d9472f6940d",
     "scripts/hooks/tests/test_sync_codex_hooks.py": "7ba81023d1355708fdf046f371b148dbdb11f815485efdff0e298fac84b26280",
