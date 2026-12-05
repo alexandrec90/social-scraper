@@ -135,3 +135,8 @@ flow = "direct"
 # The end-to-end tier runs in CI (the PR Gate's E2E job, `scripts/e2e.py --ci`): no test
 # needs this PC, so devkit's local heavy tier records the project as "runs in CI".
 e2e = "ci"
+
+# devkit serves this project's dashboard, so its suite keeps dashboard_e2e and
+# dashboard_perf tests: .claude/rules/dashboards.md.
+[dashboard]
+enabled = true
