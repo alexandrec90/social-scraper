@@ -48,7 +48,7 @@ jobs:
           repository: alexandrec90/devkit
           # Pin a tag, never @main — one bad devkit commit must not redden every
           # consuming repo at once.
-          ref: v0.11.119
+          ref: v0.11.120
           path: .devkit-src
       # Not `./.github/actions/setup-python-env` yet: `sync-devkit.py` is stdlib-only by
       # contract precisely so the drift check can run before any environment exists, and
