@@ -140,3 +140,56 @@ e2e = "ci"
 # dashboard_perf tests: .claude/rules/dashboards.md.
 [dashboard]
 enabled = true
+
+# devkit serves this project's dashboard, and its scripts page runs every script
+# listed here; each one is listed or exempted: .claude/rules/dashboards.md.
+[scripts]
+enabled = true
+
+[[scripts.run]]
+name = "check-leagues"
+description = "Compare Mise-o-jeu+ league labels seen in the overlay coverage file with sports-leagues.toml"
+command = ["uv", "run", "python", "scripts/check-leagues.py"]
+args = [
+  { name = "coverage", kind = "text", flag = "--coverage" },
+  { name = "leagues", kind = "text", flag = "--leagues" },
+]
+
+[[scripts.run]]
+name = "handoff-export"
+description = "Dump the collector's database to the lake bucket for another PC to import"
+command = ["uv", "run", "python", "scripts/handoff.py", "export"]
+args = [
+  { name = "from", kind = "text", flag = "--from", required = true },
+  { name = "to", kind = "text", flag = "--to", required = true },
+]
+
+[[scripts.run]]
+name = "handoff-pending"
+description = "Print the handoff marker when a database handoff waits for this host"
+command = ["uv", "run", "python", "scripts/handoff.py", "pending"]
+args = [{ name = "host", kind = "text", flag = "--host", required = true }]
+
+[[scripts.run]]
+name = "handoff-import"
+description = "Restore the database handoff waiting in the lake bucket onto this host"
+command = ["uv", "run", "python", "scripts/handoff.py", "import"]
+args = [{ name = "host", kind = "text", flag = "--host", required = true }]
+
+[[scripts.run]]
+name = "login"
+description = "Sign in to a platform once in a visible browser, saving its profile for the scraper"
+command = ["{python}", "scripts/login.py"]
+args = [{ name = "platform", kind = "text", default = "x", required = true }]
+
+[[scripts.run]]
+name = "notify"
+description = "Send a Windows toast notification (checks that task toasts work on this machine)"
+command = ["{python}", "scripts/notify.py"]
+args = [
+  { name = "title", kind = "text", default = "social-scraper", required = true },
+  { name = "message", kind = "text", default = "test toast", required = true },
+]
+
+[scripts.exempt]
+"scripts/notify-wrap.py" = "wraps an arbitrary command after --, which only a tasks.json entry supplies; a field may not become argv"
