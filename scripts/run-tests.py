@@ -685,8 +685,24 @@ def _finish(failures: list[str], scope: str = "") -> int:
         print(f"run-tests: passed{ran} (artifact cleared: {ARTIFACT.relative_to(REPO_ROOT)})")
         return 0
     ARTIFACT.write_text("\n\n".join(failures) + "\n", encoding="utf-8")
+    echo_in_ci(ARTIFACT)
     print(f"run-tests: FAILED{ran} — details in {ARTIFACT.relative_to(REPO_ROOT)}")
     return 1
+
+
+def echo_in_ci(artifact: Path) -> None:
+    """Print the artifact into a GitHub Actions log, folded; elsewhere, nothing.
+
+    A CI log saying only "details in logs/test-failures.log" leaves whoever reads
+    `gh run view --log-failed` reproducing the failure by hand, on whatever OS they
+    have: the file is an upload they have to know to fetch. On a workstation it is on
+    disk, so the terminal stays a status line.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    print(f"::group::{artifact.name}")
+    print(artifact.read_text(encoding="utf-8", errors="replace").rstrip("\n"))
+    print("::endgroup::")
 
 
 def run_pytest(cmd: list[str]) -> str:
