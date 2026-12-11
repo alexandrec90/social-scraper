@@ -14,6 +14,7 @@ well. The local copy is the staging buffer `.claude/rules/data-lake.md` names an
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import time
 from collections.abc import Callable
@@ -59,6 +60,15 @@ def replace_with_retry(
         except PermissionError:
             sleep(delay)
     source.replace(target)
+
+
+def write_durably(path: Path, data: bytes, fsync: Callable[[int], None] | None = None) -> None:
+    """`path` written with `data` and on the disk before this returns, not in a cache.
+    `fsync` defaults to `os.fsync`, read at call time."""
+    with path.open("wb") as handle:
+        handle.write(data)
+        handle.flush()
+        (fsync or os.fsync)(handle.fileno())
 
 
 class StoreError(OSError):
@@ -133,11 +143,15 @@ class LocalStore:
         return path.read_bytes()
 
     def put_bytes(self, key: str, data: bytes) -> None:
-        # Write-then-rename: a crash mid-write never leaves a truncated object behind.
+        # Write, flush to the disk, then rename: a crash mid-write never leaves a truncated
+        # object behind. The rename alone was not enough: the file system journals the
+        # rename and not the data, so a power loss after it left the object its full size
+        # in NUL bytes -- desktop-b9fc8vp's catalog and four polymarket partitions on
+        # 2026-11-12, which failed every export after it as "not JSON".
         path = self.path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_bytes(data)
+        write_durably(tmp, data)
         replace_with_retry(tmp, path)
 
     def promote(self, staged: str, key: str) -> None:

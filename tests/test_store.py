@@ -38,6 +38,33 @@ def test_local_store_round_trip(tmp_path):
     assert s.name == str(tmp_path)
 
 
+def test_local_store_puts_the_bytes_on_disk_before_the_rename(tmp_path, monkeypatch):
+    """desktop-b9fc8vp lost power on 2026-11-12 after a rename the file system had
+    journaled and before the data reached the disk: its catalog and four partitions came
+    back their full size in NUL bytes, and every export after failed on them."""
+    order: list[str] = []
+
+    def fsync(fd: int) -> None:
+        order.append("fsync")
+
+    def replace(source, target):
+        order.append("rename")
+        source.replace(target)
+
+    monkeypatch.setattr(store.os, "fsync", fsync)
+    monkeypatch.setattr(store, "replace_with_retry", replace)
+    LocalStore(tmp_path).put_bytes("_catalog/x.json", b"{}")
+    assert order == ["fsync", "rename"]
+    assert (tmp_path / "_catalog" / "x.json").read_bytes() == b"{}"
+
+
+def test_write_durably_syncs_the_file_it_wrote(tmp_path):
+    synced: list[int] = []
+    target = tmp_path / "part.parquet.tmp"
+    store.write_durably(target, b"data", fsync=synced.append)
+    assert target.read_bytes() == b"data" and len(synced) == 1
+
+
 def test_local_store_missing_is_key_error(tmp_path):
     with pytest.raises(KeyError):
         LocalStore(tmp_path).get_bytes("nope")
