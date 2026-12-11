@@ -1,0 +1,25 @@
+# X has captured nothing on desktop-b9fc8vp since that PC came back on 2026-12-10, and no
+# run fails for it: the throttle reads each empty load as a pause, not as the layout
+# streak (`LAYOUT_STREAK`) that fails a scrape. Queued by devkit's harness-ledger sweep
+# (group c64300e8). It runs on that PC because X is scraped only there.
+on = "desktop-b9fc8vp"
+when = "merged"
+agent = """
+X has captured no data on this PC since 2026-12-10. Every `collectors.py fire social-scraper`
+run since then logs `x cycle: 1 searches, 2 timelines`, then
+`x paused ... -- empty: no timeline data captured (layout change or empty page)`. Read
+devkit's `logs/collector-runs/social-scraper-*.log` to confirm. In November, 27 X cycles
+ran with only one pause. Only the 14:00 run on 2026-12-10 failed for it, with
+`x: error: 2 profile loads in a row captured no timeline (X's layout, not the accounts)`.
+Every run after that paused quietly instead.
+
+Do two things, each with tests:
+1. Find why an X load now captures nothing: a GraphQL op rename (`TIMELINE_OPS`,
+   `SEARCH_OPS`), a login wall `_LOGIN_PATHS` misses, an expired session, or this PC's
+   network. Fix the scraper so X
+   produces rows again. If X now needs a login, make the run say
+   `not logged in -- run uv run social-scraper login x` instead of a silent pause.
+2. Fix the quiet failure. A source that has captured nothing for a day of runs must fail
+   the scrape, so the collector's failure reaches devkit's fix pass. The throttle's pause
+   must not reset or bypass the layout streak.
+"""
