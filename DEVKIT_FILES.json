@@ -1,5 +1,5 @@
 {
-  "devkit_tag": "v0.11.123",
+  "devkit_tag": "v0.11.124",
   "files": {
     ".claude/engineering-evidence.md": "c0cc4b984fe4c0f211ab848b23126a458f2a0d49c557524f64cc805a3c451827",
     ".claude/fixer.md": "fd35a14b7d6ab089d1f2afbd5b367e427d590415592fa2b6ab3306ba5bc2277c",
@@ -67,7 +67,7 @@
     "scripts/hooks/tests/test_script_index.py": "88ee8ac355f8e0ea072971a3dc14ba89b0ac073b87ff27af7fd9e1f0f9175162",
     "scripts/hooks/tests/test_session_start.py": "cdd6a81c695749cd271dad20c3dfb8158651db90db4d0133cc3a4d56e70de666",
     "scripts/hooks/tests/test_session_sync.py": "6cd9195b308cfc3b75ebcbf6e8088078584931eb4f7b71da8534c409eb971ea2",
-    "scripts/hooks/tests/test_ship.py": "26b904e3ee2213d59c33c0f5aeb5ebd88dfdc6cf31654cc5973ead04749aa841",
+    "scripts/hooks/tests/test_ship.py": "7c4fc33aeb6cbef262908d5f68ed02336193db5005d980add50648de1467cb12",
     "scripts/hooks/tests/test_sibling_pins.py": "852338c9dbea117dc21d744be53f13d77c62c6d863b2431257d5f5c64b2750d6",
     "scripts/hooks/tests/test_stop.py": "b1dcabdd203c2e048357d12792f47891c3c8d069417cceeee584d6c27bb6eefa",
     "scripts/hooks/tests/test_stop_session.py": "adf05353d474dd977941f6372efc6b4395538e0312ff27033e43b440522aeb0f",
@@ -95,7 +95,7 @@
     "scripts/project_settings.py": "885908e10a813617ba86f22b58fab003fc6250979eb382b07e9d926a8ccb417a",
     "scripts/pytest-plugins/devkit_temproot.py": "e0abf56391913ebbac48607d649857defe4979f838e5fb929491578ee863c2d6",
     "scripts/report-workflow-failure.py": "ff3a73eb4e4a7df12ee7ff0080df4c4286b4b86620ea4a72ff5d47295c84b0ed",
-    "scripts/ship.py": "9e83cea1f817115c27e32abb243f3bd120b27a5d78e3c62d114e09f4141db3cf",
+    "scripts/ship.py": "c60d2e02eecd12ae5c05a34f3712a2018c261f9c7f3581e7abc32175f498560e",
     "scripts/sync-codex-context.py": "1c71032db6058751ef56514b831cda9bd5faa72a470256b3b7ac84cb9208ff00",
     "scripts/sync-codex-hooks.py": "6ab071f00922cef0a62bacd2b98583cdb49dd532b1046048b3bca74442d6feb8",
     "scripts/sync-devkit.py": "95120aff3c5242f4dd60ed12e9b2579e44a8ceeccb4fba7931339ccf7fae3c06",
