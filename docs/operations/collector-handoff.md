@@ -126,7 +126,16 @@ staying private (`.claude/rules/data-lake.md`).
 
 Every run overwrites `logs/handoff.json`. It is written first as a "running" account, so
 that a run devkit's bound cut short says so. When the run ends, it is rewritten with
-`command`, `ok`, `exit_code` and `detail`, on failure too. Exit codes:
+`command`, `ok`, `exit_code` and `detail`, on failure too.
+
+**It does not say which PC runs the collector.** It is this PC's last run, and devkit
+runs `pending --host <this PC>` on every pass of every PC, so its `host` is nearly always
+the PC that asked, with `detail` "no handoff marker". On 2026-12-13 a task read that as
+"the collector runs here" and sent a session to an empty database. Which PC runs it is
+each PC's own assignment: `python scripts/collectors.py status` in devkit's checkout
+there, or, quicker, which PC's `polymarket_markets` table holds rows.
+
+Exit codes:
 
 - 0: done.
 - 1: failed, with the reason in `detail`. This includes a bucket that is not configured,
