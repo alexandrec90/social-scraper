@@ -74,11 +74,13 @@ from social_scraper.models import LOGIN_PLATFORMS, PLATFORMS, REDDIT, X
 from social_scraper.polymarket import store as polymarket_store
 from social_scraper.reddit import dumps
 from social_scraper.runner import (
+    ENDS_AT_ENV,
     FIRED_AT_ENV,
     OFFLINE_STREAK,
     OFFLINE_STREAK_FAILS,
     TIMEOUT_STREAK_FAILS,
     RunReport,
+    before_devkit_ends,
     cycle_deadline,
     cycle_start,
     hard_deadline,
@@ -180,9 +182,12 @@ def cmd_scrape(settings: Settings, engine: Engine, args: argparse.Namespace) -> 
     deadline = cycle_deadline(started_at, settings.cycle_minutes)
     started = datetime.now(UTC).isoformat()
     # Ends the run at its hard deadline wherever it is stuck; whichever of it and the
-    # cycle claims the ending first writes the report (`watchdog`).
+    # cycle claims the ending first writes the report (`watchdog`). Before devkit's own
+    # bound ends it, or the kill comes first and says nothing (`before_devkit_ends`).
     guard = Watchdog(
-        hard_deadline(started_at, settings.cycle_minutes),
+        before_devkit_ends(
+            hard_deadline(started_at, settings.cycle_minutes), os.environ.get(ENDS_AT_ENV)
+        ),
         lambda: end_stuck(settings, started),
         end_process,
     ).start()

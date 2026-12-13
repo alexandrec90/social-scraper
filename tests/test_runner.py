@@ -681,6 +681,32 @@ def test_hard_deadline_falls_after_the_export_and_before_the_next_fire():
     assert hard < start + timedelta(minutes=30)
 
 
+def test_the_hard_deadline_comes_before_devkit_ends_the_run():
+    """devkit abc89941: the 00:00 fire ended the run at 00:28:01, the watchdog was due at
+    00:28:30, and the log said nothing of where it was stuck."""
+    fired = datetime(2026, 12, 12, 0, 0, 1, tzinfo=UTC)
+    hard = runner.hard_deadline(fired, 30)
+    ends = "2026-12-12T00:28:01+00:00"
+    bounded = runner.before_devkit_ends(hard, ends)
+    assert bounded == datetime(2026, 12, 12, 0, 27, 31, tzinfo=UTC)
+    assert bounded < datetime.fromisoformat(ends) - timedelta(seconds=29)
+
+
+def test_a_later_devkit_end_changes_nothing_and_a_naive_one_reads_as_utc():
+    hard = datetime(2026, 12, 12, 0, 28, 30, tzinfo=UTC)
+    assert runner.before_devkit_ends(hard, "2026-12-12T00:55:00+00:00") == hard
+    assert runner.before_devkit_ends(hard, "2026-12-12T00:28:00") == datetime(
+        2026, 12, 12, 0, 27, 30, tzinfo=UTC
+    ), "naive reads as UTC"
+
+
+@pytest.mark.parametrize("ends", [None, "", "  ", "not a time"])
+def test_no_usable_devkit_end_keeps_the_hard_deadline(ends):
+    """A run by hand names no end; a garbled value is not one."""
+    hard = datetime(2026, 12, 12, 0, 28, 30, tzinfo=UTC)
+    assert runner.before_devkit_ends(hard, ends) == hard
+
+
 def test_a_stuck_report_is_a_timeout_and_carries_the_lake_outage(tmp_path):
     since = "2026-10-08T22:31:00+00:00"
     runner.write_report(runner.RunReport("earlier", lake_down_since=since), tmp_path)
