@@ -106,6 +106,14 @@ STUCK = "cycle: still going when the next fire was due -- ended; the scheduled l
 # that: 2026-10-07 17:30, the scrape started at 17:35:44 (compose 3m24s, uv 2m20s under
 # load), so a deadline counted from it let the run reach past the 18:00 fire.
 FIRED_AT_ENV = "DEVKIT_FIRED_AT"
+# When devkit's fire will end this `scrape`, as an ISO timestamp (devkit's
+# `collector_tasks.ENDS_AT`): its bound is the cycle less its own margin, counted from the
+# fire, and fell *before* `HARD_DEADLINE_SHARE` -- 2026-12-12 00:00 (devkit abc89941) the
+# fire ended the run at 00:28:01, the watchdog was due at 00:28:30, and the log held not
+# one line of where it was stuck. The watchdog fires `ENDS_GRACE` before it instead,
+# whichever is earlier (`before_devkit_ends`): room to print the stacks and the report.
+ENDS_AT_ENV = "DEVKIT_ENDS_AT"
+ENDS_GRACE = timedelta(seconds=30)
 # A crawl that timed out -- a page load past `NAV_TIMEOUT_MS`, Chrome slower to launch
 # than Playwright's three minutes -- fails the cycle only once it has happened this many
 # cycles running (`judge_timeouts`). One is the machine, not the scraper: 2026-10-08, every
@@ -254,6 +262,18 @@ def export_deadline(crawl_deadline: datetime, cycle_minutes: float) -> datetime:
 def hard_deadline(started: datetime, cycle_minutes: float) -> datetime:
     """When a cycle that started at `started` is ended wherever it is (`STUCK`)."""
     return started + timedelta(minutes=cycle_minutes * HARD_DEADLINE_SHARE)
+
+
+def before_devkit_ends(deadline: datetime, ends: str | None) -> datetime:
+    """`deadline`, or `ENDS_GRACE` before devkit ends the run (`ENDS_AT_ENV`'s value)
+    when that is earlier. A run by hand names no end, and a value that is not a
+    timestamp is ignored: the cycle's own deadline still holds."""
+    try:
+        at = datetime.fromisoformat((ends or "").strip())
+    except ValueError:
+        return deadline
+    at = at.replace(tzinfo=UTC) if at.tzinfo is None else at
+    return min(deadline, at - ENDS_GRACE)
 
 
 def stuck_report(started_at: str, now: datetime, logs_dir: Path) -> RunReport:

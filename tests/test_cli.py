@@ -387,6 +387,20 @@ def test_a_cycle_stuck_past_its_hard_deadline_ends_as_a_timeout(
     assert body["timeouts"] == [runner.STUCK] and body["timeout_streak"] == 1
 
 
+def test_a_stuck_cycle_is_ended_before_devkit_ends_it(settings, engine, monkeypatch, capsys):
+    """devkit abc89941: devkit's bound ended the 00:00 run at 00:28:01, before the hard
+    deadline (00:28:30), so no stack was printed. Its end comes first now."""
+    ended = stuck_cycle(monkeypatch)
+    monkeypatch.setattr(
+        cli, "hard_deadline", lambda started, minutes: datetime.now(UTC) + timedelta(hours=1)
+    )
+    ends = datetime.now(UTC) + runner.ENDS_GRACE + timedelta(seconds=1)
+    monkeypatch.setenv(runner.ENDS_AT_ENV, ends.isoformat())
+    assert cmd_scrape(settings, engine, scrape_args()) == 0
+    assert ended == [0]
+    assert "blocked_on_a_frozen_db" in capsys.readouterr().out
+
+
 def test_a_third_stuck_cycle_running_fails_the_scrape(settings, engine, monkeypatch, capsys):
     write_report(RunReport("earlier", timeout_streak=2), settings.logs_dir)
     ended = stuck_cycle(monkeypatch)
