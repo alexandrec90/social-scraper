@@ -722,10 +722,37 @@ def run_pytest(cmd: list[str]) -> str:
         return ""
     body = cap_failure_blocks(filter_output(raw))
     # Never leave the agent with nothing: if filtering stripped everything (an
-    # unexpected pytest output shape, a collection error), fall back to raw.
+    # unexpected pytest output shape, a collection error, a run that died), say how it
+    # ended and what ran, then its last lines.
     if not body.strip():
-        body = raw.strip()
+        body = unsummarised(raw, result.returncode, cmd)
     return "# source: scripts/run-tests.py\n# fix: pytest <the failing test id> --tb=long\n" + body
+
+
+# pytest's own exit codes, for a run that ended without reporting a failure.
+PYTEST_EXIT_CODES = {1: "tests failed", 2: "interrupted", 3: "internal error", 4: "usage error"}
+UNSUMMARISED_TAIL = 40
+
+
+def unsummarised(raw: str, code: int, cmd: list[str]) -> str:
+    """A failed run that named no failure: its exit code, its command, its last lines.
+
+    A run that dies before pytest summarises -- a crash, a kill, an error at exit --
+    printed only progress dots, and with two runs behind one "FAILED" line the artifact
+    said neither which run failed nor how (tvshell, 4e452240). Pure.
+    """
+    meaning = PYTEST_EXIT_CODES.get(code) or (
+        f"not pytest's: the process crashed or was killed, 0x{code & 0xFFFFFFFF:08X}"
+    )
+    tail = raw.strip().splitlines()[-UNSUMMARISED_TAIL:] or ["(no output)"]
+    return "\n".join(
+        [
+            f"# pytest exited {code} ({meaning}) before reporting any failure",
+            f"# run: pytest {' '.join(cmd[3:])}",
+            "# its last output lines follow; run that command alone to see them all",
+            *tail,
+        ]
+    )
 
 
 if __name__ == "__main__":
