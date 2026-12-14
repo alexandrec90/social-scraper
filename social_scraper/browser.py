@@ -25,8 +25,9 @@ Server-rendered data. X's 2026 web app streams the first page of a timeline into
 HTML as JavaScript (TanStack Router / seroval: `self.$R`), not as a GraphQL XHR, and
 deletes `self.$R` once hydrated. `KEEP_SSR_JS` runs before any page script and keeps a
 reference to that object; `SSR_TWEETS_JS` later walks it for `Tweet` objects and
-returns plain-JSON copies, which `capture()` hands back as one more payload. The
-parser does not care which route a tweet arrived by.
+returns plain-JSON copies, which `capture()` hands back as one more payload. Since
+2026-12-10 the stream carries each GraphQL response as a JSON *string*, which the walk
+parses (`SSR_RESPONSE_PREFIX`). The parser does not care which route a tweet arrived by.
 
 Out of the way (`BROWSER_MINIMIZED`, the default for a headed scraper run; a headless one
 has no window, so it is ignored there, and `--headed` turns it off). Chrome takes the
@@ -82,6 +83,12 @@ OFFSCREEN_ARG = "--window-position=-32000,-32000"
 BLUR_JS = "() => document.activeElement && document.activeElement.blur()"
 SSR_PAYLOAD_SUFFIX = "#ssr"
 SSR_MAX_NODES = 200_000
+# How a GraphQL response the server streamed as *text* begins. Since 2026-12-10 X's Relay
+# store streams each one as `{kind, value: '{"data":{...}}'}` -- the JSON a GraphQL XHR
+# would have returned, as one string -- so walking objects alone found no `Tweet`, every
+# profile and search came back empty, and no `UserTweets`/`SearchTimeline` XHR fires for
+# the first page any more (measured 2026-12-14 on the collector PC, signed in).
+SSR_RESPONSE_PREFIX = '{"data":'
 
 # The stream runtime deletes `self.$R.tsr` (the refs array), not `self.$R`, so holding
 # `$R` is not enough: every object read *through* `$R` is kept -- which catches the refs
@@ -124,11 +131,14 @@ SSR_TWEETS_JS = """
     for (const key in node) {
       const value = node[key];
       if (value && typeof value === 'object') stack.push(value);
+      else if (typeof value === 'string' && value.startsWith(SSR_RESPONSE_PREFIX)) {
+        try { stack.push(JSON.parse(value)); } catch (e) { /* not JSON after all: skip */ }
+      }
     }
   }
   return tweets;
 }
-"""
+""".replace("SSR_RESPONSE_PREFIX", repr(SSR_RESPONSE_PREFIX))
 
 
 def headful_user_agent(user_agent: str) -> str:
