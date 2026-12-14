@@ -15,6 +15,8 @@ from social_scraper.throttle import (
     OK,
     RATE_LIMITED,
     TIMED_OUT,
+    Block,
+    CircuitOpen,
     MemoryThrottleStore,
     Policy,
     Throttle,
@@ -520,6 +522,90 @@ def test_a_rate_limit_the_longest_pause_answers_fails_the_cycle(engine, universe
     stats = s.run()
     assert len(stats.errors) == 1 and "rate-limit page" in stats.errors[0]
     assert stats.notices == []
+
+
+EMPTY_PAGE = PageResult(200, "https://x.com/search")
+
+
+def every_load_empty(engine, universe, clock):
+    """The collector's cycle since 2026-12-10: one search and two profiles, all empty."""
+    with engine.begin() as conn:
+        accounts.add_seeds(conn, ["alice", "bob"], NOW)
+    browser = FakeBrowser()
+    browser.default = EMPTY_PAGE
+    s = scraper(engine, universe, browser, clock, pages=3, search_share=0.34, watchlist=("NVDA",))
+    return s, browser
+
+
+def test_a_pause_this_cycle_set_keeps_the_search_layout_streak(engine, universe):
+    """2026-12-10 on: every cycle's first load came back empty with the breaker one short
+    of `ERROR_STREAK`, so that load paused X, the next load raised `CircuitOpen`, and the
+    run was a skip -- discarding the second empty search's layout error, for four days."""
+    clock = Clock()
+    s, browser = every_load_empty(engine, universe, clock)
+    with engine.begin() as conn:
+        key = scraper_mod.EMPTY_SEARCH_STREAK_PREFIX + s.accounts_table.name
+        repository.set_state(conn, key, "1", NOW)
+    s.throttle.store.set_block("x", Block(None, "empty: earlier", ERROR_STREAK - 1), NOW)
+    stats = s.run()
+    assert len(browser.calls) == 1
+    assert len(stats.errors) == 1 and stats.errors[0].startswith("empty: 2 searches in a row")
+    assert any("paused until" in n for n in stats.notices)
+
+
+def test_a_pause_before_the_first_load_is_still_a_skip(engine, universe):
+    clock = Clock()
+    s, browser = every_load_empty(engine, universe, clock)
+    s.throttle.store.set_block("x", Block(NOW + timedelta(minutes=5), "empty: x", 3), NOW)
+    with pytest.raises(CircuitOpen):
+        s.run()
+    assert browser.calls == []
+
+
+def test_a_day_of_cycles_that_captured_nothing_fails_the_scrape(engine, universe):
+    clock = Clock()
+    s, _ = every_load_empty(engine, universe, clock)
+    s.run()  # the first such cycle starts the drought's clock
+    for hours in (1, 23):
+        clock.now = NOW + timedelta(hours=hours)
+        s, _ = every_load_empty(engine, universe, clock)
+        assert not any("captured anything" in e for e in s.run().errors)
+    clock.now = NOW + scraper_mod.DROUGHT
+    s, _ = every_load_empty(engine, universe, clock)
+    errors = s.run().errors
+    assert any(e.startswith("error: no X load has captured anything for 24 h") for e in errors)
+
+
+def test_a_load_that_captures_ends_the_drought(engine, universe):
+    clock = Clock()
+    s, browser = every_load_empty(engine, universe, clock)
+    s.run()
+    clock.now = NOW + timedelta(hours=12)
+    s, browser = every_load_empty(engine, universe, clock)
+    browser.default = page(x_tweet_classic("1", "$NVDA", ALICE, ("NVDA",)))
+    s.run()
+    clock.now = NOW + scraper_mod.DROUGHT + timedelta(hours=1)
+    s, _ = every_load_empty(engine, universe, clock)
+    assert not any("captured anything" in e for e in s.run().errors)
+
+
+def test_a_cycle_that_loaded_nothing_is_no_drought(engine, universe):
+    clock = Clock()
+    s, _ = every_load_empty(engine, universe, clock)
+    s.judge_drought()  # no load this cycle: the clock does not start
+    with engine.connect() as conn:
+        key = scraper_mod.LAST_CAPTURE_PREFIX + s.accounts_table.name
+        assert repository.get_state(conn, key) is None
+
+
+def test_an_unavailable_account_is_x_working_not_a_drought(engine, universe):
+    clock = Clock()
+    s, browser = every_load_empty(engine, universe, clock)
+    s.run()
+    clock.now = NOW + scraper_mod.DROUGHT
+    s, browser = every_load_empty(engine, universe, clock)
+    browser.default = PageResult(200, "https://x.com/gone", text="Account suspended")
+    assert not any("captured anything" in e for e in s.run().errors)
 
 
 def test_run_stats_start_empty():

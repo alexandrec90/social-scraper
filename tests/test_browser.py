@@ -21,6 +21,7 @@ from social_scraper.browser import (
     LAUNCH_ARGS,
     OFFSCREEN_ARG,
     SSR_PAYLOAD_SUFFIX,
+    SSR_RESPONSE_PREFIX,
     SSR_TWEETS_JS,
     PlaywrightBrowser,
     headful_user_agent,
@@ -316,6 +317,16 @@ def test_init_script_keeps_what_the_stream_reads():
     # The two scripts are a pair: one keeps `$R` reads, the other walks what was kept.
     assert "__keptSsr" in KEEP_SSR_JS and "__keptSsr" in SSR_TWEETS_JS
     assert "new Proxy" in KEEP_SSR_JS
+
+
+def test_the_ssr_walk_parses_graphql_responses_streamed_as_text():
+    """Since 2026-12-10 X streams each GraphQL response as a JSON string
+    (`{kind, value: '{"data":...}'}`); walking objects alone found no tweet anywhere."""
+    assert SSR_RESPONSE_PREFIX == '{"data":'
+    assert "JSON.parse(value)" in SSR_TWEETS_JS
+    # The prefix went in as a JavaScript string literal, not as the bare placeholder.
+    assert "startsWith('{\"data\":')" in SSR_TWEETS_JS
+    assert "SSR_RESPONSE_PREFIX" not in SSR_TWEETS_JS
 
 
 class SlowPage(FakePage):

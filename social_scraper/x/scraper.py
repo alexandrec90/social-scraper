@@ -41,6 +41,7 @@ from social_scraper.throttle import (
     OK,
     RATE_LIMITED,
     TIMED_OUT,
+    CircuitOpen,
     OutOfTime,
     Throttle,
 )
@@ -93,6 +94,12 @@ MAX_EMPTY_VISITS = 2
 EMPTY_STREAK_PREFIX = "x:empty_timeline_streak:"
 EMPTY_SEARCH_STREAK_PREFIX = "x:empty_search_streak:"
 EMPTY_VISITS_PREFIX = "x:empty_visits:"
+# When a load last captured anything (or X said an account is gone: X working). A crawl
+# whose cycles have captured nothing for `DROUGHT` fails the scrape, whatever each cycle
+# made of its own loads: from 2026-12-10 every cycle's first load came back empty, the
+# breaker paused X on it, and each run was reported as skipped for four days.
+LAST_CAPTURE_PREFIX = "x:last_capture:"
+DROUGHT = timedelta(hours=24)
 
 
 def graphql_filter(ops: tuple[str, ...]) -> Callable[[str], bool]:
@@ -166,6 +173,7 @@ class XCrawler:
         self.plan = plan
         self.clock = clock
         self.stats = XRunStats()
+        self.captured = False
 
     def queries(self, n: int) -> list[tuple[str, bool]]:
         """`n` searches as `(query, latest)`; records whatever rotation state it needs."""
@@ -180,7 +188,8 @@ class XCrawler:
         return False
 
     def run(self) -> XRunStats:
-        """One cycle. `ThrottleStop` propagates; a wall or rate limit ends the cycle."""
+        """One cycle. `ThrottleStop` before the first load propagates (a skip); a wall, a
+        rate limit or a pause the cycle's own loads set ends the cycle, reported."""
         now = self.clock()
         with self.engine.connect() as conn:
             rows = accounts.load(conn, self.accounts_table)
@@ -193,9 +202,39 @@ class XCrawler:
         log.info("x cycle: %d searches, %d timelines", len(searches), len(visits))
         try:
             self._execute([*searches, *visits])
+        except CircuitOpen as exc:
+            if not self.stats.requests:
+                raise
+            # This cycle's own failed load paused X: the pause ends the cycle, but what
+            # the cycle found -- a layout streak among it -- is still reported. Raised,
+            # it was a skip that discarded the streak's error (2026-12-10 on).
+            self.stats.notices.append(str(exc))
         finally:
             self.reconcile()
+        self.judge_drought()
         return self.stats
+
+    def judge_drought(self) -> None:
+        """An error once the cycles have loaded pages for `DROUGHT` and captured nothing.
+
+        The clock starts at the first such cycle, so a fresh database is not a drought.
+        A cycle that loaded nothing (paused before its first load) says nothing either way.
+        """
+        if self.captured or not self.stats.requests:
+            return
+        now, key = self.clock(), LAST_CAPTURE_PREFIX + self.accounts_table.name
+        with self.engine.begin() as conn:
+            last = repository.get_state(conn, key)
+            if last is None:
+                repository.set_state(conn, key, now.isoformat(), now)
+                return
+        since = datetime.fromisoformat(last)
+        if now - since >= DROUGHT:
+            hours = int((now - since).total_seconds() // 3600)
+            self.stats.errors.append(
+                f"error: no X load has captured anything for {hours} h, since "
+                f"{since:%Y-%m-%d %H:%M}Z -- X's layout, the login or this PC's network"
+            )
 
     def _execute(self, steps: list[tuple[str, bool] | discovery.AccountRow]) -> None:
         """Run the planned page loads in order.
@@ -386,6 +425,12 @@ class XCrawler:
         outcome, detail = classify(result)
         # X answering "this account is gone" is X working: no strike against the platform.
         self.throttle.record(OK if outcome == UNAVAILABLE else outcome, kind, result.status, detail)
+        if outcome in (OK, UNAVAILABLE):
+            self.captured = True
+            now = self.clock()
+            with self.engine.begin() as conn:
+                key = LAST_CAPTURE_PREFIX + self.accounts_table.name
+                repository.set_state(conn, key, now.isoformat(), now)
         if outcome != OK:
             raise FetchFailed(outcome, f"{detail} <- {url}")
         return result
