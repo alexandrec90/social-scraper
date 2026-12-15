@@ -48,7 +48,7 @@ jobs:
           repository: alexandrec90/devkit
           # Pin a tag, never @main — one bad devkit commit must not redden every
           # consuming repo at once.
-          ref: v0.11.135
+          ref: v0.11.136
           path: .devkit-src
       # Not `./.github/actions/setup-python-env` yet: `sync-devkit.py` is stdlib-only by
       # contract precisely so the drift check can run before any environment exists, and
@@ -100,9 +100,15 @@ jobs:
         run: |
           curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash \
             | bash -s -- latest /usr/local/bin
-          curl -sSfL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/dotenv-linter.tgz" \
+          if curl -sSfL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/dotenv-linter.tgz" \
             https://github.com/dotenv-linter/dotenv-linter/releases/download/v4.0.0/dotenv-linter-linux-x86_64.tar.gz
-          sudo tar -xzf "$RUNNER_TEMP/dotenv-linter.tgz" -C /usr/local/bin dotenv-linter
+          then
+            sudo tar -xzf "$RUNNER_TEMP/dotenv-linter.tgz" -C /usr/local/bin dotenv-linter
+          else
+            echo "::warning::no dotenv-linter release download; building it from crates.io"
+            cargo install dotenv-linter --version 4.0.0 --locked --root "$RUNNER_TEMP/dotenv-linter"
+            sudo install "$RUNNER_TEMP/dotenv-linter/bin/dotenv-linter" /usr/local/bin/dotenv-linter
+          fi
       - name: Lint
         if: ${{ !cancelled() && steps.linters.outcome == 'success' }}
         run: uv run python scripts/lint-all.py

@@ -1,5 +1,5 @@
 {
-  "devkit_tag": "v0.11.135",
+  "devkit_tag": "v0.11.136",
   "files": {
     ".claude/engineering-evidence.md": "c0cc4b984fe4c0f211ab848b23126a458f2a0d49c557524f64cc805a3c451827",
     ".claude/fixer.md": "f6897b8485d3e0c620fd58cfe42924bae30921826c8f39eff6dbda803322305c",
@@ -98,7 +98,7 @@
     "scripts/ship.py": "c60d2e02eecd12ae5c05a34f3712a2018c261f9c7f3581e7abc32175f498560e",
     "scripts/sync-codex-context.py": "1c71032db6058751ef56514b831cda9bd5faa72a470256b3b7ac84cb9208ff00",
     "scripts/sync-codex-hooks.py": "6ab071f00922cef0a62bacd2b98583cdb49dd532b1046048b3bca74442d6feb8",
-    "scripts/sync-devkit.py": "95120aff3c5242f4dd60ed12e9b2579e44a8ceeccb4fba7931339ccf7fae3c06",
+    "scripts/sync-devkit.py": "17afc3bbd1f97f8fb699f56ec0baa99c186db006c7819e612047f7d0be4e5711",
     "scripts/task_branch.py": "5860c09a478c96c18e9f1f508c4f10a3e9f9963b473ff56f9b799801ce1ef80d",
     "scripts/tidy-main.py": "ca50160ab62d12868dd208336fc951b30d9328b52e37b9b4603e0df963eec64c"
   },
