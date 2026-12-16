@@ -1110,6 +1110,42 @@ def test_a_program_still_off_path_is_filed(tmp_path, monkeypatch):
     assert fields["event"] == lw.FAILED_EVENT
 
 
+@pytest.mark.parametrize(
+    ("back_after", "flag", "event"),
+    [
+        (3, ["--always"], "UNSTARTED_EVENT"),
+        (10**6, ["--always"], "FAILED_EVENT"),
+        (3, [], "FAILED_EVENT"),
+    ],
+)
+def test_an_unattended_run_waits_for_the_upgrade_that_took_its_program(
+    tmp_path, monkeypatch, back_after, flag, event
+):
+    """e22aeb74: Ship crashed a second after it started, while Git's installer still ran,
+    so a single look found `git` missing and filed it. A clicked run holds no terminal."""
+    ledger = _ledger(tmp_path, monkeypatch)
+    slept = []
+    monkeypatch.setattr(lw.time, "sleep", slept.append)
+    monkeypatch.setattr(
+        lw.shutil, "which", lambda _program: "git.exe" if len(slept) >= back_after else None
+    )
+    lw.main([*flag, "Ship", "--", "x"], run=lambda _c: (1, _OFF_PATH), root=tmp_path)
+    [fields] = _fields(ledger)
+    assert fields["event"] == getattr(lw, event)
+    assert sum(slept) <= lw.PATH_WAIT
+    assert bool(slept) is bool(flag)
+
+
+def test_await_path_returns_at_once_for_any_other_failure():
+    lw.await_path("E: boom", lambda _p: None, lambda _s: pytest.fail("waited"))
+    lw.await_path(_OFF_PATH, lambda _p: "x", lambda _s: pytest.fail("waited"))
+
+
+def test_the_wait_for_a_program_ends_inside_the_shortest_task_limit():
+    """Past it the scheduler would end the wrapper before it filed anything."""
+    assert lw.PATH_WAIT < 5 * 60
+
+
 def test_back_on_path_needs_every_named_program_back():
     said = "'git' could not be started: it is not on PATH\n'gh' could not be started: it is not on PATH"
     assert lw.back_on_path(said, lambda p: "x" if p == "git" else None) is False
