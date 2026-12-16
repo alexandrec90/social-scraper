@@ -106,6 +106,20 @@ def test_the_child_keeps_colour_unless_the_caller_decided():
     assert lw.child_env({"FORCE_COLOR": "0"})["FORCE_COLOR"] == "0"
 
 
+def test_the_child_gets_a_path_with_no_quote_left_open(monkeypatch):
+    """aaf27352: past an installer's stray quote `gh` found no git, so the release job
+    pushed v0.11.139's branch and failed to open its PR."""
+    monkeypatch.setattr(lw.sys, "platform", "win32")
+    broken = {"Path": 'C:\\WireGuard";C:\\Git\\cmd', "KEPT": 'say "'}
+    env = lw.child_env(broken)
+    assert (env["Path"], env["KEPT"]) == ("C:\\WireGuard;C:\\Git\\cmd", 'say "')
+    assert '"' in broken["Path"], "the caller's own mapping is left alone"
+    balanced = '"C:\\a;b";C:\\c'
+    assert lw.child_env({"PATH": balanced})["PATH"] == balanced
+    monkeypatch.setattr(lw.sys, "platform", "linux")
+    assert lw.child_env({"PATH": '/opt/a"b'})["PATH"] == '/opt/a"b', "a legal character there"
+
+
 def test_the_child_writes_the_utf8_this_wrapper_reads(monkeypatch):
     """`stream` decodes UTF-8, but a Python child writing to a pipe encodes with the
     locale's code page -- cp1252 on Windows -- and dies on the first character outside

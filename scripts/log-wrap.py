@@ -567,8 +567,16 @@ def child_env(
     the caller decided -- and, for an `unattended` child, no prompts (`UNATTENDED_ENV`).
 
     `title` is set as `JOB_ENV` unconditionally: an outer wrapper's label is not the job
-    that ran, the innermost one is."""
+    that ran, the innermost one is.
+
+    A double quote left open in a Windows PATH is dropped. An installer left one in a
+    machine PATH, and past it `cmd.exe` found no program and `gh` no git, so jobs failed
+    on tools the PC has (aaf27352). devkit's `sweep.closed_path` is the same rule, not
+    imported because this file is vendored and that one is not."""
     env = dict(os.environ if base is None else base)
+    for key in [key for key in env if key.upper() == "PATH"]:
+        if sys.platform == "win32" and env[key].count('"') % 2:
+            env[key] = env[key].replace('"', "")
     for key, value in (COLOR_ENV | (UNATTENDED_ENV if unattended else {})).items():
         env.setdefault(key, value)
     if title:
