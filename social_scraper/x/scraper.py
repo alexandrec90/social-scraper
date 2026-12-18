@@ -39,6 +39,7 @@ from social_scraper.throttle import (
     CHALLENGED,
     LOGIN_REQUIRED,
     OK,
+    PERSON_STEP,
     RATE_LIMITED,
     TIMED_OUT,
     CircuitOpen,
@@ -64,6 +65,12 @@ _LOGIN_PATHS = (
     "redirect_after_login",
 )
 _LOCKED_PATHS = ("/account/access", "/account/suspended")
+# What lifts a lock on the scraper's own X account: X asks whoever signs in for a captcha
+# or a code, which no scheduled run and no fixer can give it.
+X_UNLOCK = (
+    "run `uv run social-scraper login x` in social-scraper and clear what x.com asks "
+    "(a captcha or a code)"
+)
 _RATE_TEXT = ("rate limit exceeded", "something went wrong. try reloading")
 # What X's profile page says in place of a timeline when the account itself is why there
 # is none: deleted or renamed, suspended, protected. X prints a curly apostrophe, which
@@ -118,7 +125,7 @@ def classify(result: PageResult) -> tuple[str, str]:
     if any(p in url for p in _LOGIN_PATHS):
         return LOGIN_REQUIRED, "not logged in -- run `uv run social-scraper login x`"
     if any(p in url for p in _LOCKED_PATHS):
-        return CHALLENGED, f"account locked or challenged ({url})"
+        return CHALLENGED, f"account locked or challenged ({url}) -- {PERSON_STEP} {X_UNLOCK}"
     if any(p.status == 429 for p in result.payloads):
         return RATE_LIMITED, "GraphQL 429"
     if not result.payloads:

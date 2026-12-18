@@ -45,6 +45,10 @@ log = logging.getLogger(__name__)
 OK = "ok"
 RATE_LIMITED = "rate_limited"
 CHALLENGED = "challenged"
+# devkit's `harness_triage.PERSON_STEP`, spelled alike: an error line carrying it before a
+# step files a ledger group that awaits a person, and no fixer is sent at what only a
+# person can do -- a locked X account's captcha or code (devkit 12ffcf82, 2026-12-18).
+PERSON_STEP = "a person's step:"
 ERROR = "error"
 # The page load got no answer in time (`PageResult.timed_out`). A plain error to the
 # breaker; to a crawler, a notice until the platform has failed through a pause

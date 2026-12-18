@@ -73,6 +73,7 @@ from social_scraper.hackernews import dumps as hn_dumps
 from social_scraper.models import LOGIN_PLATFORMS, PLATFORMS, REDDIT, X
 from social_scraper.polymarket import store as polymarket_store
 from social_scraper.reddit import dumps
+from social_scraper.throttle import PERSON_STEP
 from social_scraper.runner import (
     ENDS_AT_ENV,
     FIRED_AT_ENV,
@@ -264,7 +265,9 @@ def outcome_line(report: RunReport, path: Path) -> str:
             notes.append(f"export of {len(deferred)} dataset(s) deferred to the next run")
         return " -- ".join(["ok", *notes, f"details in {path}"])
     first = report.errors[0].split(" <- ")[0]
-    return f"FAILED -- {first[:160]} -- details in {path}"
+    # A person's step is kept whole: cut short, devkit cannot hand it to that person.
+    said, marker, step = first.partition(PERSON_STEP)
+    return f"FAILED -- {said[:160]}{marker}{step} -- details in {path}"
 
 
 def cmd_run(settings: Settings, engine: Engine, args: argparse.Namespace) -> int:
