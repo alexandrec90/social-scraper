@@ -576,6 +576,22 @@ def test_a_failed_scrape_names_its_first_error_without_the_url(tmp_path):
     assert line.endswith("scrape-run.json")
 
 
+def test_a_locked_x_account_is_filed_as_a_persons_step_kept_whole(tmp_path):
+    """devkit 12ffcf82: X locked the scraper's account and devkit sent a fixer, which can
+    give X no captcha. The line now carries devkit's marker, `harness_triage.PERSON_STEP`,
+    and the step after it survives the 160-character cut that the error itself gets."""
+    from social_scraper.fetch import PageResult
+    from social_scraper.throttle import PERSON_STEP
+    from social_scraper.x.scraper import X_UNLOCK, classify
+
+    assert PERSON_STEP == "a person's step:"  # devkit's spelling, which it reads by text
+    outcome, detail = classify(PageResult(200, "https://x.com/account/access"))
+    errors = [f"x: {outcome}: {'padding ' * 30}{detail}"]
+    line = cli.outcome_line(RunReport("t", errors=errors), tmp_path / "scrape-run.json")
+    assert f"{PERSON_STEP} {X_UNLOCK} -- details in" in line
+    assert "padding " * 30 not in line  # the error before the step is still cut
+
+
 def test_an_ok_scrape_names_a_deferred_export(tmp_path):
     """A deferred export is not a failure, but a lake falling behind must show in the log."""
     export = [{"dataset": "a", "deferred": "out of export time"}, {"dataset": "b"}]
