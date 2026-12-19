@@ -253,6 +253,41 @@ def test_minimized_capture_scrolls_with_page_down():
     assert page.blurs == 2
 
 
+class NavigatingPage(FakePage):
+    """A page whose blur lands while the page is navigating away, or fails another way."""
+
+    def __init__(self, blur_error, **kw):
+        super().__init__(FakeResponse("u", 200), **kw)
+        self.blur_error = blur_error
+
+    def evaluate(self, script, arg=None):
+        if script == BLUR_JS:
+            self.blurs += 1
+            raise self.blur_error
+        return super().evaluate(script, arg)
+
+
+def test_a_navigation_during_the_blur_does_not_end_the_crawl():
+    # 2026-12-19, the collector PC: X navigated the search page while a minimized capture
+    # blurred its search box, `Page.evaluate` raised, and the whole X crawl failed.
+    destroyed = PlaywrightError(
+        "Page.evaluate: Execution context was destroyed, most likely because of a navigation"
+    )
+    page = NavigatingPage(destroyed, ssr=[{"__typename": "Tweet"}])
+    r = make(page, minimized=True).capture("u", lambda u: True, 2, lambda: None)
+    assert page.blurs == 2 and set(page.keyboard.keys) == {"PageDown"}
+    assert 4 <= len(page.keyboard.keys) <= 6  # it still scrolled the page it landed on
+    assert r.payloads[-1].url.endswith(SSR_PAYLOAD_SUFFIX)
+
+
+def test_any_other_blur_failure_still_raises():
+    # Only a navigation is the page's own doing; a closed browser is not to be scrolled.
+    page = NavigatingPage(PlaywrightError("Target page, context or browser has been closed"))
+    with pytest.raises(PlaywrightError, match="has been closed"):
+        make(page, minimized=True).capture("u", lambda u: True, 1, lambda: None)
+    assert page.removed == ["response"]
+
+
 def test_launch_args_put_a_minimized_window_off_screen():
     assert launch_args(minimized=False) == LAUNCH_ARGS
     assert launch_args(minimized=True) == [*LAUNCH_ARGS, OFFSCREEN_ARG]

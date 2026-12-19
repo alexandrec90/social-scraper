@@ -81,6 +81,10 @@ LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled"]
 OFFSCREEN_ARG = "--window-position=-32000,-32000"
 # A focused input (X's search box) would take PageDown instead of the page.
 BLUR_JS = "() => document.activeElement && document.activeElement.blur()"
+# What `Page.evaluate` raises when the page navigated while the script ran. The blur then
+# has nothing to do -- a freshly loaded page has no focused input -- so the scroll goes
+# on. Raised, it ended X's whole crawl and failed the scheduled scrape (2026-12-19).
+CONTEXT_DESTROYED = "Execution context was destroyed"
 SSR_PAYLOAD_SUFFIX = "#ssr"
 SSR_MAX_NODES = 200_000
 # How a GraphQL response the server streamed as *text* begins. Since 2026-12-10 X's Relay
@@ -358,10 +362,20 @@ class PlaywrightBrowser:
             self._page.mouse.wheel(0, self._rng.randint(1200, 2600))
             return
         # About the same distance as the wheel: two or three viewports.
-        self._page.evaluate(BLUR_JS)
+        self._blur()
         for _ in range(self._rng.randint(2, 3)):
             self._page.keyboard.press("PageDown")
             self._page.wait_for_timeout(self._rng.uniform(150, 450))
+
+    def _blur(self) -> None:
+        from playwright.sync_api import Error as PlaywrightError
+
+        try:
+            self._page.evaluate(BLUR_JS)
+        except PlaywrightError as exc:
+            if CONTEXT_DESTROYED not in str(exc):
+                raise
+            log.debug("page navigated during the blur; scrolling on: %s", self._page.url)
 
     def _settle(self) -> None:
         # A jittered wait instead of "networkidle": X keeps a connection open forever.
