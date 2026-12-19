@@ -1,0 +1,27 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# Deferred from robo QA of #216. The crash it fixed is rare (1 of 96 collector runs from
+# 2026-12-17 to 2026-12-19) and depends on X navigating during the blur. The first run
+# with the fix (2026-12-19 11:00) ended X on a reasoned "challenged" result at
+# x.com/account/access instead of the crash. X stays locked until the owner runs
+# `social-scraper login x`, so the race cannot come up again before then.
+# The collector runs on DESKTOP-B9FC8VP, whose devkit checkout holds the per-run logs.
+
+request = "Scroll on when X navigates during a minimized capture's blur (#216): a navigation during the blur must not end the X crawl or fail the scheduled scrape."
+symptom = "The scheduled scrape failed on 2026-12-19 at 10:35: X navigated a search page while `_scroll` ran its blur, `Page.evaluate` raised `Execution context was destroyed, most likely because of a navigation`, the whole X crawl ended and `social-scraper scrape` exited 1."
+asked = "2026-12-19"
+on = "DESKTOP-B9FC8VP"
+# Nothing to judge until X crawls real pages again, which needs the owner's sign-in.
+# From 2026-12-17 to the fix, X crawled in 28 of 96 runs (~14 a day) and died of this
+# crash once: 84 crawled runs, about six days, should meet the race about three times.
+case = "x_crawled_runs"
+
+run = [
+  '"{python}" "{checkout}\checks\x_blur_navigation.py" "{home}\vs-code\devkit\logs\collector-runs" --since 2026-12-19T11:00',
+]
+
+[measure.x_crawled_runs]
+min = 84
+
+[measure.context_destroyed_runs]
+max = 0
