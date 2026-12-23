@@ -140,7 +140,8 @@ def filter_output(raw: str) -> str:
             in_durations = bool(DURATIONS_BANNER.search(line))
         if in_durations:
             continue
-        if "=== FAILURES ===" in line or "= FAILURES =" in line:
+        # ERRORS holds what a test file that would not import raised (2619186f).
+        if "= ERRORS =" in line or "= FAILURES =" in line:
             in_failures = True
         if "= short test summary info =" in line:
             in_failures = True
