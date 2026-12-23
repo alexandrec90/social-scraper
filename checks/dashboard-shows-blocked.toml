@@ -1,0 +1,27 @@
+request = """
+On dashboard, reddit posts show last seen 67 days ago. Why?
+
+(Follow-up, choosing among the fixes offered.) Please do "Make the dashboard show a
+platform as blocked"
+"""
+symptom = """
+Reddit had answered every listing with HTTP 403 since about 2026-10-12, and the circuit
+breaker in `throttle_state` blocked it for 24 h after each one ("challenged: HTTP 403
+(network or account block)"). The dashboard's Platforms table showed only "last seen
+67 d ago" for reddit, and at night the last run said "outside active hours", so nothing on
+the page said the platform was blocked or why.
+"""
+asked = "2026-12-22"
+# The collector PC: its database and the dashboard it serves are the ones the owner reads.
+on = "DESKTOP-B9FC8VP"
+run = ["{python} {checkout}/checks/dashboard_blocked_span.py"]
+# The symptom shows only while the breaker has a platform blocked.
+case = "blocked"
+
+# The case: platforms `throttle_state` has blocked right now.
+[measure.blocked]
+min = 1
+
+# Of those, the ones the dashboard's snapshot does not mark as blocked.
+[measure.unflagged]
+max = 0

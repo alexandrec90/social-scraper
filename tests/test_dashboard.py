@@ -90,6 +90,81 @@ def test_platform_rows_are_empty_without_posts(db):
         assert dashboard.platform_rows(conn, NOW) == []
 
 
+def breaker(platform, until=None, reason=None, failures=0):
+    return {
+        "platform": platform,
+        "blocked_until": until,
+        "reason": reason,
+        "consecutive_failures": failures,
+        "updated_at": NOW - timedelta(hours=1),
+    }
+
+
+def test_platform_rows_mark_a_blocked_platform_with_its_reason(db):
+    """The regression: reddit 403'd daily and the page showed only an old "last seen"."""
+    with db.begin() as conn:
+        upsert_post(conn, post_row("old"), NOW - timedelta(days=67))
+        upsert_post(conn, post_row("x1", platform="x"), NOW - timedelta(minutes=5))
+        conn.execute(
+            schema.throttle_state.insert(),
+            [breaker("reddit", NOW + timedelta(hours=7), "challenged: HTTP 403", 1)],
+        )
+    with db.connect() as conn:
+        reddit, x = dashboard.platform_rows(conn, NOW)
+    assert reddit["blocked"] is True
+    assert reddit["blockedUntil"] == (NOW + timedelta(hours=7)).isoformat()
+    assert (reddit["reason"], reddit["failures"]) == ("challenged: HTTP 403", 1)
+    assert (x["blocked"], x["blockedUntil"], x["reason"], x["failures"]) == (False, None, None, 0)
+
+
+def test_breaker_states_keep_a_lapsed_block_that_last_failed_as_unblocked(db):
+    with db.begin() as conn:
+        conn.execute(
+            schema.throttle_state.insert(),
+            [
+                breaker("reddit", NOW - timedelta(minutes=1), "challenged: HTTP 403", 2),
+                breaker("bluesky"),  # healthy: no block, no failures
+                breaker("x", NOW - timedelta(days=1)),  # lapsed and since recovered
+            ],
+        )
+    with db.connect() as conn:
+        states = dashboard.breaker_states(conn, NOW)
+    assert states == {
+        "reddit": {
+            "blocked": False,
+            "blockedUntil": (NOW - timedelta(minutes=1)).isoformat(),
+            "reason": "challenged: HTTP 403",
+            "failures": 2,
+        }
+    }
+
+
+def test_a_block_ending_exactly_now_is_over(db):
+    with db.begin() as conn:
+        conn.execute(schema.throttle_state.insert(), [breaker("reddit", NOW, "r", 1)])
+    with db.connect() as conn:
+        assert dashboard.breaker_states(conn, NOW)["reddit"]["blocked"] is False
+
+
+def test_platform_rows_list_a_blocked_platform_with_no_posts(db):
+    with db.begin() as conn:
+        upsert_post(conn, post_row("a"), NOW - timedelta(hours=1))
+        conn.execute(
+            schema.throttle_state.insert(),
+            [breaker("bluesky", NOW + timedelta(hours=1), "rate limited", 3)],
+        )
+    with db.connect() as conn:
+        rows = dashboard.platform_rows(conn, NOW)
+    assert [r["platform"] for r in rows] == ["bluesky", "reddit"]
+    assert rows[0]["blocked"] is True
+    assert (rows[0]["posts"], rows[0]["lastDay"], rows[0]["lastSeen"]) == (0, 0, None)
+
+
+def test_page_draws_a_status_column_and_a_blocked_banner():
+    assert '["status"]' in dashboard.PAGE
+    assert 'id="blocked"' in dashboard.PAGE
+
+
 def test_recent_posts_are_newest_first_and_carry_no_author(db):
     with db.begin() as conn:
         upsert_post(conn, post_row("a"), NOW - timedelta(hours=3))
