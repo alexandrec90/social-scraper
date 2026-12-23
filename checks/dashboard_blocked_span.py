@@ -42,7 +42,7 @@ def flagged_platforms(snapshot: dict) -> set[str]:
 def main() -> int:
     out = subprocess.run(PSQL, capture_output=True, text=True, check=True, timeout=60).stdout
     blocked = blocked_platforms(out)
-    with urllib.request.urlopen(SNAPSHOT_URL, timeout=120) as res:  # noqa: S310 - fixed localhost URL
+    with urllib.request.urlopen(SNAPSHOT_URL, timeout=120) as res:
         snapshot = json.load(res)
     print(f"blocked = {len(blocked)}")
     print(f"unflagged = {len(blocked - flagged_platforms(snapshot))}")
