@@ -1,5 +1,5 @@
 {
-  "devkit_tag": "v0.11.150",
+  "devkit_tag": "v0.11.151",
   "files": {
     ".claude/engineering-evidence.md": "7e1430d9544702bf820d0d79aaa39be4bb7e8ef870be826c6916bcbc14db316b",
     ".claude/fixer.md": "022e74b9d078c9646d69e43930e8a844c23390094020d05c0b1af68967c4bb15",
@@ -29,7 +29,7 @@
     "scripts/hooks/lint-fix.py": "aeb87769b3ff58fcaf4c355dec76491274db84fc32abd891c9920c1708cefe84",
     "scripts/hooks/report-harness-defect.py": "e7162647c14e2646ff87875371b5d3dc19d3005af8763d751934217adce9dd43",
     "scripts/hooks/runtime_errors.py": "f215876a3b414a598ffc78a1deb79d79ed69f9e3ea95978f530266caf7058370",
-    "scripts/hooks/script_index.py": "615689ac6befe3aff4f714f12d9affdc7b9bc978b92e402dbf9db4a827dbc6e7",
+    "scripts/hooks/script_index.py": "c204d843eea34bb18571027568a70c36b5b7c32597b21b645f7f0194243d5e33",
     "scripts/hooks/session-sync.py": "76c1c2f4b7f774cdacac0752686064c4ebf4a8dc56f76b0fb959a7a2a66233fe",
     "scripts/hooks/sibling_pins.py": "b94eb85b4fcf4d96eff92bf23f1fe04934b5ddc215d0ce0ef84dfd49fb0525d4",
     "scripts/hooks/stop.py": "fe5fbd0e5c7dcf83ba1c3f47be96bbd3859860eba210001e307485624989e25c",
