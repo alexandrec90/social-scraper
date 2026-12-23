@@ -9,8 +9,9 @@ from conftest import (
     NOW,
     FakeBrowser,
     IsolatedSettings,
+    old_reddit_page,
+    old_reddit_thread_html,
     reddit_comment,
-    reddit_listing,
     reddit_submission,
     x_search_payload,
     x_tweet_classic,
@@ -85,16 +86,21 @@ def reddit_browser(*subs):
     now = datetime.now(UTC).timestamp()
     pages = {}
     for sub in subs:
-        base = f"https://www.reddit.com/r/{sub}/"
-        listing = reddit_listing(
-            [
-                reddit_submission(f"{sub}1", now, subreddit=sub, title="Game thread"),
-                reddit_comment(f"{sub}2", now, subreddit=sub, body="Habs look sharp"),
-            ]
+        base = f"https://old.reddit.com/r/{sub}/"
+        permalink = f"/r/{sub}/comments/{sub}1/game/"
+        post = reddit_submission(
+            f"{sub}1", now, subreddit=sub, title="Game thread", permalink=permalink
+        )
+        listing = old_reddit_page(
+            [post, reddit_comment(f"{sub}2", now, subreddit=sub, body="Habs look sharp")]
         )
         pages[base] = PageResult(200, base)
         for name in ("new", "comments", "top"):
-            pages[base + f"{name}.json"] = PageResult(200, "u", data=listing)
+            pages[base + f"{name}/"] = listing
+        # The self post, opened for its text (`reddit_post_opens_per_cycle`).
+        pages["https://old.reddit.com" + permalink] = PageResult(
+            200, "u", html=old_reddit_thread_html(post)
+        )
     return FakeBrowser(pages)
 
 

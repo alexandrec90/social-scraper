@@ -369,6 +369,7 @@ def _crawl(
             max_pages=settings.reddit_max_pages,
             refresh_hours=settings.reddit_refresh_hours,
             ignore_authors=settings.ignored_reddit_authors,
+            post_opens=settings.reddit_post_opens_per_cycle,
         )
         return RedditScraper(browser, throttle, ingestor, engine, options).run(settings.subreddits)
     if platform == X:

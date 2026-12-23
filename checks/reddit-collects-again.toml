@@ -1,0 +1,26 @@
+request = """
+On dashboard, reddit posts show last seen 67 days ago. Why?
+
+(Follow-up, after Reddit's `.json` listings were found blocked by network security for
+this connection, the owner's own Chrome included.) Let's go with option 1 [read the
+old.reddit.com HTML pages]. Keep it nice, throttled, as human-like as possible not to
+trip anything.
+"""
+symptom = """
+No Reddit post had been stored since 2026-10-12 19:13 UTC: every `new.json` listing
+answered HTTP 403 ("You've been blocked by network security"), signed in or not,
+headless or not, and in the owner's everyday Chrome too, so the circuit breaker paused
+Reddit for 24 h after each daily attempt.
+"""
+asked = "2026-12-23"
+# The collector PC: the scraper runs and stores there.
+on = "DESKTOP-B9FC8VP"
+run = ["{python} {checkout}/checks/reddit_collecting_span.py"]
+
+# Reddit posts first seen in the last 24 hours. Zero for two months before this change.
+[measure.reddit_new_24h]
+min = 1
+
+# 1 while the breaker has Reddit blocked, else 0.
+[measure.reddit_blocked]
+max = 0

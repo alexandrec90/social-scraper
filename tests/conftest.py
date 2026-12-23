@@ -1,12 +1,14 @@
 """Shared fixtures: an in-memory database, a small symbol universe, fakes, payloads.
 
-Payload builders mirror the shapes captured live on 2026-09-28 (Reddit listing JSON,
+Payload builders mirror the shapes captured live on 2026-09-28 (Reddit thing JSON,
 X classic GraphQL and the 2026 web app's server-streamed tweets) with invented
-content -- no real usernames or posts are committed.
+content -- no real usernames or posts are committed. `old_reddit_html` draws the same
+Reddit things as old.reddit.com's listing markup, which the live crawl reads.
 """
 
 from __future__ import annotations
 
+import html as html_lib
 import os
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -248,8 +250,124 @@ def reddit_comment(comment_id: str, created: float, **over: Any) -> dict[str, An
     return {"kind": "t1", "data": data}
 
 
-def reddit_listing(children: list[dict[str, Any]], after: str | None = None) -> dict[str, Any]:
-    return {"kind": "Listing", "data": {"after": after, "children": children}}
+OLD_REDDIT = "https://old.reddit.com"
+
+
+def _attr(value: Any) -> str:
+    return html_lib.escape(str(value), quote=True)
+
+
+def _old_submission(d: dict[str, Any], on_its_page: bool = False) -> str:
+    """A `reddit_submission`'s data as old Reddit draws it (`oldhtml.py`): in a listing,
+    a self post's expando is an empty placeholder; on the post's own page, it holds the
+    text."""
+    classes = " ".join(
+        c
+        for c, on in (("self", d.get("is_self")), ("stickied", d.get("stickied")))
+        if on
+    )
+    flair = d.get("link_flair_text")
+    flair_html = (
+        f'<span class="linkflairlabel " title="{_attr(flair)}">{html_lib.escape(flair)}</span>'
+        if flair
+        else ""
+    )
+    expando = ""
+    if d.get("is_self") and on_its_page and d.get("selftext"):
+        expando = (
+            '<div class="expando"><form class="usertext">'
+            '<div class="usertext-body may-blank-within md-container "><div class="md">'
+            f"<p>{html_lib.escape(d['selftext'])}</p></div></div></form></div>"
+        )
+    elif d.get("is_self"):
+        expando = (
+            '<div class="expando-button collapsed hide-when-pinned selftext"></div>'
+            '<div class="expando expando-uninitialized" style="display: none">'
+            '<span class="error">loading...</span></div>'
+        )
+    return (
+        f'<div class=" thing id-{d["name"]} odd link {classes}" id="thing_{d["name"]}" '
+        f'data-fullname="{d["name"]}" data-type="link" data-author="{_attr(d["author"])}" '
+        f'data-subreddit="{_attr(d["subreddit"])}" '
+        f'data-timestamp="{int(float(d["created_utc"]) * 1000)}" '
+        f'data-permalink="{_attr(d["permalink"])}" data-domain="{_attr(d["domain"])}" '
+        f'data-comments-count="{d["num_comments"]}" data-score="{d["score"]}" '
+        f'data-promoted="{str(d.get("promoted", False)).lower()}" '
+        f'data-nsfw="{str(d.get("over_18", False)).lower()}">'
+        '<div class="entry unvoted"><div class="top-matter"><p class="title">'
+        f'<a class="title may-blank " href="{_attr(d["permalink"])}">'
+        f"{html_lib.escape(d['title'])}</a> {flair_html}</p></div>{expando}</div></div>"
+        '<div class="clearleft"></div>'
+    )
+
+
+def _old_comment(d: dict[str, Any]) -> str:
+    """A `reddit_comment`'s data as old Reddit draws it on `/r/<sub>/comments/`."""
+    score = int(d["score"])
+    when = datetime.fromtimestamp(float(d["created_utc"]), tz=UTC).isoformat()
+    thread = d["permalink"].rsplit("/", 2)[0] + "/"
+    return (
+        f'<div class=" thing id-{d["name"]} noncollapsed comment " id="thing_{d["name"]}" '
+        f'data-fullname="{d["name"]}" data-type="comment" '
+        f'data-subreddit="{_attr(d["subreddit"])}" data-author="{_attr(d["author"])}" '
+        f'data-permalink="{_attr(d["permalink"])}">'
+        f'<p class="parent"><a href="{_attr(thread)}" class="title">'
+        f"{html_lib.escape(d['link_title'])}</a></p>"
+        '<div class="entry unvoted"><p class="tagline">'
+        f'<a class="author">{html_lib.escape(d["author"])}</a> '
+        f'<span class="score dislikes" title="{score - 1}">{score - 1} points</span>'
+        f'<span class="score unvoted" title="{score}">{score} points</span>'
+        f'<span class="score likes" title="{score + 1}">{score + 1} points</span> '
+        f'<time title="t" datetime="{when}" class="live-timestamp">1 hour ago</time></p>'
+        '<form class="usertext"><div class="usertext-body may-blank-within md-container ">'
+        f'<div class="md"><p>{html_lib.escape(d["body"])}</p></div></div></form></div>'
+        '<div class="child"></div></div><div class="clearleft"></div>'
+    )
+
+
+def old_reddit_html(children: list[dict[str, Any]], next_url: str | None = None) -> str:
+    """An old-Reddit listing page holding `reddit_submission`s and `reddit_comment`s,
+    with a "next" button when `next_url` is given."""
+    things = "".join(
+        _old_submission(c["data"]) if c["kind"] == "t3" else _old_comment(c["data"])
+        for c in children
+    )
+    nav = (
+        '<div class="nav-buttons"><span class="nextprev">view more: '
+        f'<span class="next-button"><a href="{_attr(next_url)}" rel="nofollow next">'
+        "next &rsaquo;</a></span></span></div>"
+        if next_url
+        else ""
+    )
+    return (
+        '<html><head><title>r/wallstreetbets</title></head><body><div class="content">'
+        f'<div id="siteTable" class="sitetable linklisting">{things}{nav}</div>'
+        "</div></body></html>"
+    )
+
+
+def old_reddit_thread_html(
+    submission: dict[str, Any], comments: list[dict[str, Any]] | None = None
+) -> str:
+    """A post's own old-Reddit page: the post, text and all, in `#siteTable`, and its
+    comments in a table of their own."""
+    d = submission["data"]
+    replies = "".join(_old_comment(c["data"]) for c in comments or [])
+    return (
+        f"<html><head><title>{html_lib.escape(d['title'])}</title></head><body>"
+        '<div class="content">'
+        f'<div id="siteTable" class="sitetable linklisting">{_old_submission(d, True)}</div>'
+        '<div class="commentarea">'
+        f'<div id="siteTable_{d["name"]}" class="sitetable nestedlisting">{replies}</div>'
+        "</div></div></body></html>"
+    )
+
+
+def old_reddit_page(
+    children: list[dict[str, Any]], next_url: str | None = None, url: str = OLD_REDDIT
+) -> PageResult:
+    """`old_reddit_html` as the browser's `get_html` hands it back."""
+    return PageResult(200, url, html=old_reddit_html(children, next_url), text="r/wallstreetbets")
 
 
 # --- X --------------------------------------------------------------------------------

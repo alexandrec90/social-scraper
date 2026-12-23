@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     reddit_active_hours: str = "6-24"
     reddit_max_pages: int = 3
     reddit_refresh_hours: float = 6.0
+    # Old Reddit's listing has no self post's text, so a new self post is opened, as a
+    # reader clicks it, to read its body -- at most this many a cycle, across every
+    # subreddit: ~25 listing loads plus 6 stays near 60 loads an hour, under the budget.
+    # 0 keeps submissions to their title.
+    reddit_post_opens_per_cycle: int = 6
 
     # --- x -----------------------------------------------------------------------------
     # 3 pages a cycle x 2 cycles an hour x 15 active hours = 90: the loop's own pace fits

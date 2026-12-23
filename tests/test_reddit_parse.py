@@ -1,7 +1,7 @@
 import pytest
-from conftest import reddit_comment, reddit_listing, reddit_submission
+from conftest import reddit_comment, reddit_submission
 
-from social_scraper.reddit.parse import REDDIT_BASE, parse_listing, parse_thing
+from social_scraper.reddit.parse import REDDIT_BASE, parse_thing
 
 
 def test_submission_maps_to_data_lake_ids():
@@ -48,24 +48,3 @@ def test_unknown_or_broken_children_are_skipped():
 def test_boolean_scores_are_not_numbers():
     post = parse_thing(reddit_submission("s1", 1.0, score=True))
     assert post.engagement.score is None
-
-
-def test_parse_listing_returns_posts_and_cursor_and_drops_bots():
-    listing = reddit_listing(
-        [
-            reddit_submission("a", 3.0),
-            reddit_submission("b", 2.0, author="AutoModerator"),
-            reddit_comment("c", 1.0),
-        ],
-        after="t3_a",
-    )
-    posts, after = parse_listing(listing, frozenset({"automoderator"}))
-    assert [p.external_id for p in posts] == ["a", "t1_c"]
-    assert after == "t3_a"
-
-
-def test_parse_listing_rejects_non_listings():
-    with pytest.raises(ValueError):
-        parse_listing({"error": 403})
-    with pytest.raises(ValueError):
-        parse_listing(None)
