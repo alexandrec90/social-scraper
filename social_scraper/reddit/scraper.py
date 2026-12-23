@@ -291,13 +291,20 @@ class RedditScraper:
 
         Only a post newer than the listing's cursor is opened: one seen before was
         opened then, or passed over. A failed open costs that post's text, never the
-        listing: the post is stored with its title. A block still stops the run, raised
-        from `fetch` like any other load's.
+        listing: the post is stored with its title. A block, or a timeout streak that
+        paused the platform, still stops the run, raised from `fetch` like any other
+        load's.
         """
         if self.opens_left <= 0 or not wants_opening(post, seen_through):
             return post
         self.opens_left -= 1
-        result = self.fetch(f"{OLD_BASE}{post.raw['permalink']}", "post")
+        try:
+            result = self.fetch(f"{OLD_BASE}{post.raw['permalink']}", "post")
+        except FetchFailed as exc:
+            if exc.outcome not in TRANSIENT or self.throttle.failing():
+                raise
+            self._failed(f"post {post.external_id}: {exc}", exc.outcome)
+            return post
         if result.status == 404:
             return post
         try:

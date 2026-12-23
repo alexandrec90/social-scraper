@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -17,7 +18,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Connection, Engine
 
 from social_scraper.db import schema
-from social_scraper.models import as_utc
+from social_scraper.models import Post, as_utc
 from social_scraper.symbols.extract import Mention
 from social_scraper.symbols.universe import Universe
 
@@ -116,6 +117,24 @@ def strip_nul(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return type(value)(strip_nul(v) for v in value)
     return value
+
+
+def with_stored_body(conn: Connection, post: Post, table: Table = schema.posts) -> Post:
+    """`post` with the text already stored for it, when the page it was read from does not
+    show text (`Post.body_unread`); else `post` as it is.
+
+    Done before the row is built, so the symbols and stance found in the text stay too.
+    A post seen without its text because it was deleted is not `body_unread`, and still
+    clears the stored one.
+    """
+    if not post.body_unread:
+        return post
+    body = conn.execute(
+        select(table.c.body).where(
+            table.c.platform == post.platform, table.c.external_id == post.external_id
+        )
+    ).scalar_one_or_none()
+    return replace(post, body=body) if body else post
 
 
 def upsert_post(

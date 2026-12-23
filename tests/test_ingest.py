@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import timedelta
 
 from conftest import NOW, Clock
@@ -58,6 +59,16 @@ def test_ingest_keeps_only_posts_about_a_league(engine):
         stored = {r.external_id for r in conn.execute(select(schema.sports_posts))}
         assert stored == {"on", "named"}
         assert conn.execute(select(schema.posts)).first() is None  # stock tables untouched
+
+
+def test_a_post_seen_again_without_its_text_keeps_it_and_its_entities(engine):
+    ingestor = SportsIngestor(engine, MATCHER, Clock())
+    read = post("a", "Montreal Canadiens win")
+    ingestor.ingest([read])
+    ingestor.ingest([replace(read, title="Tonight", body=None, body_unread=True)])
+    with engine.connect() as conn:
+        row = conn.execute(select(schema.sports_posts)).one()
+    assert row.body == "Montreal Canadiens win" and row.entities == ["Q1"]
 
 
 def test_ingest_counts_unmatched_names_for_discovery(engine):

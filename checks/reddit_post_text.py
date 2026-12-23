@@ -1,0 +1,79 @@
+"""Measure `checks/reddit-keeps-post-text.toml`: do opened Reddit posts keep their text, and
+is Reddit read at the promised pace?
+
+Stdlib only: the checker runs it with the machine's Python. Every number comes from the
+collector's database over the last 24 hours, read through the `db` container: the page
+loads from `request_log`, the texts from `posts` and `sports_posts`.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import itertools
+
+MIN_GAP_S = 15.0
+LOADS_SQL = (
+    "select extract(epoch from at), kind, coalesce(status, 0) from request_log"
+    " where platform = 'reddit' and at > now() - interval '24 hours' order by at, id"
+)
+# The stock crawl stores in `posts`, the sports crawl in `sports_posts`; both open posts.
+TEXTS_SQL = (
+    "select count(*) from ("
+    "select platform, kind, raw, body, first_seen_at from posts union all"
+    " select platform, kind, raw, body, first_seen_at from sports_posts) p"
+    " where platform = 'reddit' and kind = 'submission'"
+    " and raw->>'is_self' = 'true' and coalesce(body, '') <> ''"
+    " and first_seen_at > now() - interval '24 hours'"
+)
+
+Load = tuple[float, str, int]
+
+
+def psql(sql: str) -> str:
+    """`sql`'s rows, unaligned and comma-separated."""
+    cmd = ["docker", "exec", "-i", "social-scraper-db-1", "psql", "-U", "social_scraper"]
+    cmd += ["-d", "social_scraper", "-A", "-t", "-F", ",", "-c", sql]
+    return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60).stdout
+
+
+def parse_loads(output: str) -> list[Load]:
+    """`"<epoch>,<kind>,<status>"` lines -> page loads, oldest first."""
+    rows = (line.split(",") for line in output.splitlines() if line.strip())
+    return [(float(at), kind, int(status)) for at, kind, status in rows]
+
+
+def most_opens_in_a_run(loads: list[Load]) -> int:
+    """The most posts opened between one run's warm-up and the next's."""
+    most = opens = 0
+    for _, kind, _ in loads:
+        if kind.startswith("warm_up"):
+            opens = 0
+        elif kind == "post":
+            opens += 1
+            most = max(most, opens)
+    return most
+
+
+def measures(loads: list[Load], texts: int) -> dict[str, float]:
+    """The check's values, by name. `texts` is how many new self posts have their text."""
+    opened = sum(kind == "post" and status == 200 for _, kind, status in loads)
+    lost = max(opened - texts, 0)
+    times = [at for at, _, _ in loads]
+    return {
+        "posts_opened": opened,
+        "opened_without_text_pct": round(100 * lost / opened, 1) if opened else 0,
+        "most_opens_in_a_run": most_opens_in_a_run(loads),
+        "loads_too_close": sum(b - a < MIN_GAP_S for a, b in itertools.pairwise(times)),
+    }
+
+
+def main() -> int:
+    found = measures(parse_loads(psql(LOADS_SQL)), int(psql(TEXTS_SQL)))
+    for name, value in found.items():
+        print(f"{name} = {value}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

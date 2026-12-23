@@ -70,11 +70,16 @@ def _iso_time(value: str) -> datetime | None:
     return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _expando_md(thing: Element) -> Element | None:
+    """The rendered text in a post's expando; None where the page holds no text."""
+    expando = thing.find(cls="expando")
+    return expando.find(cls="md") if expando is not None else None
+
+
 def _selftext(thing: Element) -> str | None:
     """The text a post's own page renders in its expando; a listing's expando is an
-    empty `loading...` placeholder, so this is None there."""
-    expando = thing.find(cls="expando")
-    md = expando.find(cls="md") if expando is not None else None
+    empty `loading...` placeholder, so this is None there (`Post.body_unread`)."""
+    md = _expando_md(thing)
     return _text(text_of(md)) if md is not None else None
 
 
@@ -113,6 +118,7 @@ def _submission(thing: Element, fullname: str) -> Post | None:
             comments=_int(thing.attrs.get("data-comments-count")),
         ),
         raw={k: v for k, v in raw.items() if v is not None},
+        body_unread="self" in classes and _expando_md(thing) is None,
     )
 
 

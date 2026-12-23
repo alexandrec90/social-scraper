@@ -1,0 +1,41 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# From robo QA of #223. `reddit-collects-again.toml` measures whether Reddit is stored and
+# unblocked at all; this one measures what is stored, and how politely it is read.
+
+request = """
+Read Reddit from old.reddit.com pages (#223): new self posts are opened for their text, at
+most six a run, and the text is stored. Keep it nice, throttled, as human-like as possible
+not to trip anything.
+"""
+symptom = """
+The text read by opening a self post was erased the next time a listing showed the post,
+half an hour later or at the top-of-day refresh, because a listing holds no text. Before
+Reddit blocked the JSON listings, all 527 self posts stored from 2026-10-08 to 2026-10-13
+had their text.
+"""
+asked = "2026-12-23"
+# The collector PC: the scraper runs and stores there.
+on = "DESKTOP-B9FC8VP"
+run = ["{python} {checkout}/checks/reddit_post_text.py"]
+# Nothing to judge until Reddit has been crawled for some hours: it is paused until
+# 2026-12-24 04:33 UTC, and a run opens at most six posts.
+case = "posts_opened"
+
+# Self posts opened in the last 24 hours. Thirty take five runs or more, so most of them
+# have been shown by a listing again since.
+[measure.posts_opened]
+min = 30
+
+# Share of them whose text is not in the database now. Some are removed before they are
+# opened; when the text is erased this is nearly all of them.
+[measure.opened_without_text_pct]
+max = 25
+
+# The most posts any one run opened.
+[measure.most_opens_in_a_run]
+max = 6
+
+# Page loads less than 15 seconds after the one before.
+[measure.loads_too_close]
+max = 0

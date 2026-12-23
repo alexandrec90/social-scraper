@@ -128,6 +128,9 @@ class Post:
     # Symbols the platform itself tagged (X `entities.symbols`); text extraction adds more.
     tagged_symbols: tuple[str, ...] = ()
     raw: dict[str, Any] = field(default_factory=dict)
+    # The page this was read from does not show the post's text, so `body` is None because
+    # it is unknown, not because there is none: storing it keeps a text already stored.
+    body_unread: bool = False
 
     @property
     def text(self) -> str:

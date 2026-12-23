@@ -32,7 +32,7 @@ def test_a_self_post_in_a_listing_reads_as_the_json_parser_reads_it_but_its_text
     assert post.created_at == want.created_at
     assert post.author.name == "someone" and post.author.hash == want.author.hash
     # The listing's expando is an empty placeholder (saved page, 2026-12-23).
-    assert post.title == "Post 1wsuydk" and post.body is None
+    assert post.title == "Post 1wsuydk" and post.body is None and post.body_unread
     assert post.url == want.url == REDDIT_BASE + "/r/wallstreetbets/comments/1wsuydk/post/"
     assert post.flair == "Discussion"
     assert post.engagement.score == 10 and post.engagement.comments == 2
@@ -48,7 +48,7 @@ def test_a_self_post_in_a_listing_reads_as_the_json_parser_reads_it_but_its_text
 
 def test_a_link_post_has_a_title_and_no_body():
     post = only([reddit_submission("l1", T, is_self=False, domain="example.com", selftext="")])
-    assert post.title == "Post l1" and post.body is None
+    assert post.title == "Post l1" and post.body is None and not post.body_unread
     assert post.raw["is_self"] is False and post.raw["domain"] == "example.com"
 
 
@@ -56,7 +56,7 @@ def test_a_post_page_gives_the_post_with_its_text():
     thing = reddit_submission("s1", T, selftext="calls & puts <3")
     post = parse_old_thread(old_reddit_thread_html(thing, [reddit_comment("c", T)]), "s1")
     assert post.external_id == "s1" and post.kind == "submission"
-    assert post.title == "Post s1" and post.body == "calls & puts <3"
+    assert post.title == "Post s1" and post.body == "calls & puts <3" and not post.body_unread
     assert post.engagement.score == 10 and post.url == parse_thing(thing).url
 
 

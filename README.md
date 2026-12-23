@@ -96,7 +96,7 @@ instead of the cycle's two at a time.
 
 | Platform | How it is read | Domains | Account or key |
 | --- | --- | --- | --- |
-| Reddit | listing JSON, through Chrome | stocks, sports | optional (`login reddit`) |
+| Reddit | old.reddit.com listing and post pages, through Chrome | stocks, sports | optional (`login reddit`) |
 | X | GraphQL and server-streamed tweets, through Chrome | stocks, sports | search needs `login x` |
 | StockTwits | `api.stocktwits.com/api/2/streams/symbol/<SYM>.json`, through Chrome | stocks | none |
 | TradingView | `/symbols/<SYM>/ideas/?component-data-only=1` (JSON), through Chrome | stocks | none |
@@ -151,8 +151,9 @@ backoff is the response: the load before it succeeded, and the pause is short of
 `backoff_max_minutes`. A limit on the first load after a pause, or one the longest pause
 has to answer, fails the cycle: waiting is no longer working.
 
-Pages are read from the data the site loads for itself -- Reddit's listing JSON, X's
-GraphQL responses and server-streamed first page -- never scraped from the DOM. Each
+X is read from the data the site loads for itself -- its GraphQL responses and
+server-streamed first page -- never from the DOM. Reddit is read from old.reddit.com's
+HTML, because it refuses its listing JSON to this network. Each
 platform has its own browser profile under `data/browser-profiles/`, so a problem on
 one never touches the other's cookies.
 
