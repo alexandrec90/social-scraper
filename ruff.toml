@@ -47,6 +47,10 @@ ignore = ["E101", "E401", "E501", "E701", "E702", "E703", "E731", "E741", "E742"
 # same subprocess allowances as `scripts/**`. These arrive vendored
 # from devkit, so this line must stay in step with devkit's own ruff.toml.
 ".claude/skills/**/*.py" = ["S603", "S607", "S310"]
+# A check's measure script (`checks/<id>.py`, `.claude/rules/local-e2e.md`) reads the
+# real machine by shelling out to `docker`, `git` or a project's CLI: the same
+# allowances, and the same line as devkit's templates/core/ruff.toml.tmpl.
+"checks/**/*.py" = ["S603", "S607", "S310"]
 # Tests: asserts (S101) and hardcoded test passwords (S105).
 "tests/**/*.py" = ["S101", "S105"]
 "scripts/hooks/tests/**/*.py" = ["S101", "S105"]
