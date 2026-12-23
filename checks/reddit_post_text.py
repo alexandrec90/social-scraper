@@ -13,6 +13,8 @@ import sys
 import itertools
 
 MIN_GAP_S = 15.0
+# `[measure.posts_opened]`'s `min` in the .toml: fewer opens than this are not judged.
+ENOUGH_OPENS = 30
 LOADS_SQL = (
     "select extract(epoch from at), kind, coalesce(status, 0) from request_log"
     " where platform = 'reddit' and at > now() - interval '24 hours' order by at, id"
@@ -55,14 +57,29 @@ def most_opens_in_a_run(loads: list[Load]) -> int:
     return most
 
 
+def settled(loads: list[Load]) -> list[Load]:
+    """`loads` without the opens at its end. A crawl logs each open as it happens and
+    stores the text only once it has opened every post of that listing page, so only a
+    later load of another kind shows that an open's text has had its chance to be stored."""
+    end = len(loads)
+    while end and loads[end - 1][1] == "post":
+        end -= 1
+    return loads[:end]
+
+
 def measures(loads: list[Load], texts: int) -> dict[str, float]:
-    """The check's values, by name. `texts` is how many new self posts have their text."""
-    opened = sum(kind == "post" and status == 200 for _, kind, status in loads)
+    """The check's values, by name. `texts` is how many new self posts have their text.
+
+    The share without text is 0 until `ENOUGH_OPENS` posts were opened: the check waits
+    only on `posts_opened`, and any other bound that is missed is red at once, so one post
+    removed before it was opened would read as every text lost.
+    """
+    opened = sum(kind == "post" and status == 200 for _, kind, status in settled(loads))
     lost = max(opened - texts, 0)
     times = [at for at, _, _ in loads]
     return {
         "posts_opened": opened,
-        "opened_without_text_pct": round(100 * lost / opened, 1) if opened else 0,
+        "opened_without_text_pct": round(100 * lost / opened, 1) if opened >= ENOUGH_OPENS else 0,
         "most_opens_in_a_run": most_opens_in_a_run(loads),
         "loads_too_close": sum(b - a < MIN_GAP_S for a, b in itertools.pairwise(times)),
     }
