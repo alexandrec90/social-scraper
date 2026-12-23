@@ -7,7 +7,8 @@ from conftest import (
     FakeBrowser,
     IsolatedSettings,
     bucket_keys,
-    reddit_listing,
+    old_reddit_page,
+    old_reddit_thread_html,
     reddit_submission,
 )
 from playwright.sync_api import Error as PlaywrightError
@@ -73,16 +74,17 @@ def settings(tmp_path):
 
 def reddit_browser():
     now = datetime.now(UTC).timestamp()
-    listing = PageResult(
-        200, "u", data=reddit_listing([reddit_submission("a", now, title="$NVDA")])
-    )
-    base = "https://www.reddit.com/r/wallstreetbets/"
+    post = reddit_submission("a", now, title="$NVDA", selftext="calls")
+    listing = old_reddit_page([post])
+    base = "https://old.reddit.com/r/wallstreetbets/"
     return FakeBrowser(
         {
             base: PageResult(200, base),
-            base + "new.json": listing,
-            base + "comments.json": listing,
-            base + "top.json": listing,
+            base + "new/": listing,
+            base + "comments/": listing,
+            base + "top/": listing,
+            # The self post, opened for its text (`reddit_post_opens_per_cycle`).
+            base + "comments/a/post/": PageResult(200, "u", html=old_reddit_thread_html(post)),
         }
     )
 
@@ -795,12 +797,10 @@ def both_browser():
     """r/wallstreetbets for stocks and r/nhl for sports, in one fake."""
     browser = reddit_browser()
     now = datetime.now(UTC).timestamp()
-    listing = PageResult(
-        200, "u", data=reddit_listing([reddit_submission("h", now, subreddit="nhl")])
-    )
-    base = "https://www.reddit.com/r/nhl/"
+    listing = old_reddit_page([reddit_submission("h", now, subreddit="nhl")])
+    base = "https://old.reddit.com/r/nhl/"
     browser.pages |= {base: PageResult(200, base)}
-    browser.pages |= {base + f"{n}.json": listing for n in ("new", "comments", "top")}
+    browser.pages |= {base + f"{n}/": listing for n in ("new", "comments", "top")}
     return browser
 
 

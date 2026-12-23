@@ -1,16 +1,25 @@
-"""Incremental subreddit crawl through the browser.
+"""Incremental subreddit crawl through the browser, reading old.reddit.com pages.
 
-Per subreddit, each cycle:
+Reddit refuses its `.json` listings to this network ("You've been blocked by network
+security": the scraper's Chrome signed in or not, headless or not, and a person's
+everyday Chrome, 2026-12-22) while still serving its HTML. So the crawl reads the
+pages a person would, on old.reddit.com, whose markup is plain and stable
+(`oldhtml.py`). Per subreddit, each cycle:
 
-1. `new.json` -- every new submission, paging back until a post already seen.
-2. `comments.json` -- the subreddit-wide newest-comments stream. One request returns
-   100 comments across every thread, which is where most of the sentiment on
-   r/wallstreetbets lives (the daily threads), at a fraction of the cost of opening
-   threads one by one.
-3. `top.json?t=day`, every `refresh_hours` -- re-observes the day's posts so their
+1. `/r/<sub>/new/` -- every new submission, paging back until a post already seen.
+2. `/r/<sub>/comments/` -- the subreddit-wide newest-comments stream: comments across
+   every thread on one page, which is where most of the sentiment on r/wallstreetbets
+   lives (the daily threads), at a fraction of the cost of opening threads one by one.
+3. `/r/<sub>/top/?t=day`, every `refresh_hours` -- re-observes the day's posts so their
    engagement snapshots show how they matured, not just the score at minute one.
 
-The newest `created_utc` seen per listing is the cursor, persisted in `crawl_state`.
+To read as a person rather than a crawler: every load is a real page through the
+signed-in profile, paced by the throttle (`reddit_min_delay_s`..`reddit_max_delay_s`
+apart, hourly and daily budgets, active hours); subreddits come in a random order, and
+the two listings of each in a random order too; a further page is reached by following
+the page's own "next" link, as a reader clicks it, never by building a cursor URL.
+
+The newest post time seen per listing is the cursor, persisted in `crawl_state`.
 """
 
 from __future__ import annotations
@@ -28,10 +37,10 @@ from sqlalchemy.engine import Engine
 from social_scraper.db import repository
 from social_scraper.fetch import Browser, FetchFailed, PageResult
 from social_scraper.pipeline import IngestStats, PostIngestor
-from social_scraper.reddit.parse import REDDIT_BASE, parse_listing
+from social_scraper.models import Post
+from social_scraper.reddit.oldhtml import OLD_HOST, parse_old_listing, parse_old_thread
 from social_scraper.throttle import (
     CHALLENGED,
-    ERROR,
     OK,
     RATE_LIMITED,
     SERVER_ERROR,
@@ -43,12 +52,13 @@ from social_scraper.throttle import (
 
 log = logging.getLogger(__name__)
 
-PAGE_SIZE = 100
+OLD_BASE = f"https://{OLD_HOST}"
 _WALL_MARKERS = ("captcha", "prove your humanity", "verify you are human", "whoa there")
 # A fresh profile's first page load is a JavaScript challenge that renders "blocked by
-# network security" with HTTP 200; the next load passes and Reddit issues the anonymous
-# session (`loid`, `token_v2`) the JSON endpoints require. Measured 2026-09-28.
+# network security" with HTTP 200; the next load passes and Reddit issues the session.
+# Measured 2026-09-28.
 WARM_UP_ATTEMPTS = 3
+LISTINGS = ("new", "comments")
 
 
 def is_js_challenge(result: PageResult) -> bool:
@@ -58,17 +68,23 @@ def is_js_challenge(result: PageResult) -> bool:
     )
 
 
-def listing_url(sub: str, listing: str, after: str | None = None, extra: str = "") -> str:
-    url = f"{REDDIT_BASE}/r/{quote(sub)}/{listing}.json?limit={PAGE_SIZE}&raw_json=1"
-    if extra:
-        url += f"&{extra}"
-    if after:
-        url += f"&after={quote(after)}"
-    return url
+def subreddit_url(sub: str) -> str:
+    return f"{OLD_BASE}/r/{quote(sub)}/"
 
 
-def classify(result: PageResult, expect_json: bool = True) -> tuple[str, str]:
-    """What a Reddit page load means for the throttle: `(outcome, detail)`."""
+def listing_url(sub: str, listing: str, extra: str = "") -> str:
+    """A listing's first page, as a person types or bookmarks it: no cursor, no limit."""
+    url = f"{subreddit_url(sub)}{listing}/"
+    return f"{url}?{extra}" if extra else url
+
+
+def classify(result: PageResult) -> tuple[str, str]:
+    """What a Reddit page load means for the throttle: `(outcome, detail)`.
+
+    The JavaScript interstitial (`is_js_challenge`) is a block here: the warm-up clears it
+    before any listing, so meeting it again mid-crawl means Reddit has stopped trusting
+    the session, and the crawl stops rather than retrying into a harder wall.
+    """
     status, text = result.status, result.text.lower()
     if result.timed_out:
         return TIMED_OUT, "page load timed out"
@@ -78,21 +94,27 @@ def classify(result: PageResult, expect_json: bool = True) -> tuple[str, str]:
         return CHALLENGED, f"challenge page at {result.final_url}"
     if status in (401, 403):
         return CHALLENGED, f"HTTP {status} (network or account block)"
+    if is_js_challenge(result):
+        return CHALLENGED, f"JavaScript challenge at {result.final_url}"
     if status is None or status >= 500:
         return SERVER_ERROR, f"HTTP {status}"
     if status == 404:
         return OK, "not found (banned, private or renamed subreddit)"
-    if expect_json and result.data is None:
-        return ERROR, f"HTTP {status} but no JSON body"
+    # A page that answered but is no listing -- an interstitial, a layout change -- is the
+    # parser's to report (`oldhtml.parse_old_listing` raises), as an unparseable page.
     return OK, ""
 
 
-def _no_json(_url: str) -> bool:
-    return False
-
-
-def _no_pause() -> None:
-    return None
+def wants_opening(post: Post, seen_through: float) -> bool:
+    """A self post newer than the listing's cursor that the listing showed without its
+    text, and that has a permalink to open."""
+    return (
+        post.kind == "submission"
+        and post.body is None
+        and bool(post.raw.get("is_self"))
+        and bool(post.raw.get("permalink"))
+        and post.created_at.timestamp() > seen_through
+    )
 
 
 @dataclass
@@ -108,6 +130,8 @@ class RedditOptions:
     max_pages: int = 3
     refresh_hours: float = 6.0
     ignore_authors: frozenset[str] = frozenset()
+    # New self posts opened a run for their text (`Settings.reddit_post_opens_per_cycle`).
+    post_opens: int = 0
 
 
 class RedditScraper:
@@ -128,6 +152,8 @@ class RedditScraper:
         self.max_pages = options.max_pages
         self.refresh_hours = options.refresh_hours
         self.ignore_authors = options.ignore_authors
+        self.post_opens = options.post_opens
+        self.opens_left = options.post_opens
         self.clock = clock
         self.stats = RedditRunStats()
 
@@ -144,12 +170,16 @@ class RedditScraper:
         order = list(subreddits)
         if not order:
             return self.stats
-        (rng or secrets.SystemRandom()).shuffle(order)
+        rng = rng or secrets.SystemRandom()
+        rng.shuffle(order)
+        self.opens_left = self.post_opens
         try:
             if warm:
                 self.warm_up(order[0])
             for sub in order:
-                for listing in ("new", "comments"):
+                listings = list(LISTINGS)
+                rng.shuffle(listings)
+                for listing in listings:
                     self._guarded(sub, listing)
                 if self._refresh_due(sub):
                     self._guarded(sub, "top", extra="t=day", pages=1, incremental=False)
@@ -160,25 +190,24 @@ class RedditScraper:
         return self.stats
 
     def warm_up(self, sub: str) -> None:
-        """Load a real subreddit page before any JSON, as a person arriving would.
+        """Land on a subreddit's front page before any listing, as a person arriving would.
 
-        Measured, not guessed: a profile without a Reddit session gets a 403 from every
-        JSON endpoint. Its first HTML load is a JavaScript challenge (`is_js_challenge`);
-        the next load passes and establishes the session. So load the subreddit page
-        until it is not the challenge, up to `WARM_UP_ATTEMPTS` times, each throttled
-        and counted like any other request. A profile that already has a session passes
-        on the first load.
+        Measured, not guessed: a profile without a Reddit session first gets a
+        JavaScript challenge (`is_js_challenge`); the next load passes and establishes
+        the session. So load the subreddit page until it is not the challenge, up to
+        `WARM_UP_ATTEMPTS` times, each throttled and counted like any other request. A
+        profile that already has a session passes on the first load.
         """
-        url = f"{REDDIT_BASE}/r/{quote(sub)}/"
+        url = subreddit_url(sub)
         for _ in range(WARM_UP_ATTEMPTS):
             self.throttle.acquire()
-            result = self.browser.capture(url, _no_json, 0, _no_pause)
+            result = self.browser.get_html(url)
             self.stats.requests += 1
             if is_js_challenge(result):
                 # Expected once per new profile; not a block, so the breaker is untouched.
                 self.throttle.record(OK, "warm_up:js_challenge", result.status)
                 continue
-            outcome, detail = classify(result, expect_json=False)
+            outcome, detail = classify(result)
             self.throttle.record(outcome, "warm_up", result.status, detail)
             if outcome == OK:
                 return
@@ -223,20 +252,28 @@ class RedditScraper:
         pages: int | None = None,
         incremental: bool = True,
     ) -> IngestStats:
-        """Page through one listing, newest first, until reaching what was already seen."""
+        """Page through one listing, newest first, until reaching what was already seen.
+
+        A further page is the one the page's own "next" link names (`oldhtml.next_page`).
+        """
         key = f"reddit:{sub}:{listing}"
         with self.engine.connect() as conn:
             seen_through = float(repository.get_state(conn, key) or 0)
-        newest, after, stats = seen_through, None, IngestStats()
+        newest, stats = seen_through, IngestStats()
+        url: str | None = listing_url(sub, listing, extra)
         for _ in range(pages or self.max_pages):
-            result = self.fetch(listing_url(sub, listing, after, extra), f"listing:{listing}")
+            if url is None:
+                break
+            result = self.fetch(url, f"listing:{listing}")
             if result.status == 404:
                 break
-            posts, after = parse_listing(result.data, self.ignore_authors)
+            posts, url = parse_old_listing(result.html, self.ignore_authors)
+            if incremental:
+                posts = [self._with_body(p, seen_through) for p in posts]
             stats.add(self.ingestor.ingest(posts))
             stamps = [p.created_at.timestamp() for p in posts]
             newest = max([newest, *stamps])
-            if not after or not stamps or (incremental and min(stamps) <= seen_through):
+            if not stamps or (incremental and min(stamps) <= seen_through):
                 break
         now = self.clock()
         with self.engine.begin() as conn:
@@ -247,10 +284,33 @@ class RedditScraper:
         self.stats.ingest.add(stats)
         return stats
 
+    def _with_body(self, post: Post, seen_through: float) -> Post:
+        """`post` with its text, read by opening it, when it is a new self post the
+        listing showed without one and the run has opens left (`post_opens`); else
+        `post` as the listing showed it.
+
+        Only a post newer than the listing's cursor is opened: one seen before was
+        opened then, or passed over. A failed open costs that post's text, never the
+        listing: the post is stored with its title. A block still stops the run, raised
+        from `fetch` like any other load's.
+        """
+        if self.opens_left <= 0 or not wants_opening(post, seen_through):
+            return post
+        self.opens_left -= 1
+        result = self.fetch(f"{OLD_BASE}{post.raw['permalink']}", "post")
+        if result.status == 404:
+            return post
+        try:
+            opened = parse_old_thread(result.html, post.external_id)
+        except ValueError as exc:
+            self.stats.errors.append(f"post {post.external_id}: unparseable page ({exc})")
+            return post
+        return opened if opened is not None and opened.body else post
+
     def fetch(self, url: str, kind: str) -> PageResult:
         """One throttled page load. Raises `FetchFailed` unless it returned content."""
         self.throttle.acquire()
-        result = self.browser.get_json(url)
+        result = self.browser.get_html(url)
         self.stats.requests += 1
         outcome, detail = classify(result)
         self.throttle.record(outcome, kind, result.status, detail)

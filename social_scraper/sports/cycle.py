@@ -116,6 +116,7 @@ def crawl_reddit(
         max_pages=settings.sports_reddit_max_pages,
         refresh_hours=settings.reddit_refresh_hours,
         ignore_authors=settings.ignored_reddit_authors,
+        post_opens=settings.reddit_post_opens_per_cycle,
     )
     ingestor = SportsIngestor(engine, ctx.matcher)
     stats = RedditScraper(browser, throttle, ingestor, engine, options).run(tuple(chosen))

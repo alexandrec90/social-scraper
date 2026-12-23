@@ -1,4 +1,8 @@
-"""Reddit listing JSON (`/r/<sub>/new.json`, `/comments.json`, `/top.json`) -> `Post`.
+"""A Reddit thing as JSON (`{"kind": "t3"|"t1", "data": {...}}`) -> `Post`.
+
+The Pushshift / Arctic Shift dumps (`dumps.py`) carry things in this shape. The live
+crawl reads old.reddit.com pages instead (`oldhtml.py`), and makes ids, authors and
+URLs exactly as here.
 
 Ids follow data-lake's PRAW connector so rows from both sources dedupe on
 `(platform, external_id)`: a submission is its bare base36 id (`1abcde`). A comment
@@ -92,25 +96,3 @@ def parse_thing(child: dict[str, Any]) -> Post | None:
     if kind == "t1":
         return _comment(data)
     return None
-
-
-def parse_listing(
-    payload: Any, ignore_authors: frozenset[str] = frozenset()
-) -> tuple[list[Post], str | None]:
-    """Posts in a listing page, and the `after` cursor for the next page.
-
-    Raises `ValueError` when `payload` is not a listing at all -- that is a wall or a
-    layout change, which the caller must see rather than read as "no new posts".
-    """
-    if not isinstance(payload, dict) or payload.get("kind") != "Listing":
-        raise ValueError("not a Reddit listing")
-    data = payload.get("data") or {}
-    posts = []
-    for child in data.get("children") or []:
-        post = parse_thing(child)
-        if post is None:
-            continue
-        if post.author.name and post.author.name.lower() in ignore_authors:
-            continue
-        posts.append(post)
-    return posts, data.get("after")
