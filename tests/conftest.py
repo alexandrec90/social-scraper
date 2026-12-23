@@ -262,9 +262,7 @@ def _old_submission(d: dict[str, Any], on_its_page: bool = False) -> str:
     a self post's expando is an empty placeholder; on the post's own page, it holds the
     text."""
     classes = " ".join(
-        c
-        for c, on in (("self", d.get("is_self")), ("stickied", d.get("stickied")))
-        if on
+        c for c, on in (("self", d.get("is_self")), ("stickied", d.get("stickied"))) if on
     )
     flair = d.get("link_flair_text")
     flair_html = (
