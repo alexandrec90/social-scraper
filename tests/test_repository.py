@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -25,7 +26,9 @@ from social_scraper.db.repository import (
     table_counts,
     trending_symbols,
     upsert_post,
+    with_stored_body,
 )
+from social_scraper.models import AuthorInfo, Post
 from social_scraper.symbols.extract import BARE, CASHTAG, Mention
 
 
@@ -44,6 +47,25 @@ def post_row(external_id="p1", **over):
         "num_comments": 0,
     }
     return {**row, **over}
+
+
+def test_only_an_unread_body_is_filled_from_the_stored_one(db):
+    unread = Post(
+        platform="reddit",
+        external_id="p1",
+        kind="submission",
+        channel="stocks",
+        created_at=NOW,
+        author=AuthorInfo(name="fan"),
+        body_unread=True,
+    )
+    deleted = replace(unread, body_unread=False)
+    with db.begin() as conn:
+        assert with_stored_body(conn, unread) is unread  # nothing stored yet
+        upsert_post(conn, post_row(), NOW)
+        assert with_stored_body(conn, unread).body == "b"
+        assert with_stored_body(conn, deleted).body is None
+        assert with_stored_body(conn, unread, schema.sports_posts).body is None
 
 
 def test_make_engine_builds_an_engine():

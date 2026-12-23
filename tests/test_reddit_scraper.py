@@ -227,11 +227,46 @@ def test_the_top_refresh_opens_nothing(engine, universe):
     assert browser.calls == [BASE + "top/?t=day"]
 
 
+@pytest.mark.parametrize("refresh", [False, True], ids=["next-cycle", "top-refresh"])
+def test_a_later_listing_keeps_the_text_an_opened_post_gave(engine, universe, refresh):
+    """A listing never holds a self post's text, so seeing the post again must not erase
+    the text its own page gave, nor the symbols found in it (robo QA of #223)."""
+    a = reddit_submission("a", T0, title="post", selftext="loading up on $NVDA calls")
+    browser = FakeBrowser({NEW: page([a]), TOP: page([a]), post_url("a"): thread_page(a)})
+    s, _ = scraper(engine, universe, browser, post_opens=1)
+    s.crawl_listing("wallstreetbets", "new")
+    if refresh:
+        s.crawl_listing("wallstreetbets", "top", extra="t=day", pages=1, incremental=False)
+    else:
+        s.crawl_listing("wallstreetbets", "new")
+    assert browser.calls.count(post_url("a")) == 1
+    assert stored_body(engine, "a") == "loading up on $NVDA calls"
+    with engine.connect() as conn:
+        assert conn.execute(select(schema.posts.c.symbols)).scalar_one() == ["NVDA"]
+
+
 def test_a_deleted_post_keeps_its_title_and_the_crawl_goes_on(engine, universe):
     browser = FakeBrowser({NEW: page([self_post("a", T0)]), post_url("a"): PageResult(404, "u")})
     s, _ = scraper(engine, universe, browser, post_opens=1)
     stats = s.crawl_listing("wallstreetbets", "new")
     assert stats.stored == 1 and stored_body(engine, "a") is None and not s.stats.errors
+
+
+def test_a_timeout_on_opening_a_post_costs_its_text_not_the_listing(engine, universe):
+    b = self_post("b", T0 - 60)
+    browser = FakeBrowser(
+        {
+            NEW: page([self_post("a", T0), b]),
+            post_url("a"): TIMED_OUT_PAGE,
+            post_url("b"): thread_page(b),
+        }
+    )
+    s, _ = scraper(engine, universe, browser, post_opens=2)
+    stats = s.crawl_listing("wallstreetbets", "new")
+    assert stats.stored == 2 and stored_body(engine, "a") is None
+    assert stored_body(engine, "b") == "text of b"
+    assert any("post a" in n and "timed out" in n for n in s.stats.notices)
+    assert not s.stats.errors
 
 
 def test_an_unparseable_post_page_is_an_error_and_keeps_the_title(engine, universe):

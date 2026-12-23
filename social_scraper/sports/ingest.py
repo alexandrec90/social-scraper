@@ -81,7 +81,8 @@ class SportsIngestor:
         now = self.clock()
         unique = {(p.platform, p.external_id): p for p in batch}
         with INGEST_LOCK, self.engine.begin() as conn:
-            for post in unique.values():
+            for seen in unique.values():
+                post = repository.with_stored_body(conn, seen, schema.sports_posts)
                 row, found, leagues = build_row(post, self.matcher, self.context)
                 if not leagues:
                     continue
