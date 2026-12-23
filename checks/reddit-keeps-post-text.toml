@@ -28,7 +28,10 @@ case = "posts_opened"
 min = 30
 
 # Share of them whose text is not in the database now. Some are removed before they are
-# opened; when the text is erased this is nearly all of them.
+# opened; when the text is erased this is nearly all of them. Printed as 0 until 30 posts
+# were opened, and never counting the opens of a listing page still being read: their
+# texts are stored together once the last is open. Without both, a check run during the
+# first crawl read 100% with no text lost (robo QA of #224, 2026-12-23).
 [measure.opened_without_text_pct]
 max = 25
 
