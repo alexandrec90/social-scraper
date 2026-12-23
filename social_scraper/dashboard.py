@@ -6,7 +6,8 @@ port when the page is first requested and stops it after it sits idle, so nothin
 manages its own lifetime.
 
 `/` is one static page that polls `/api/snapshot`, a JSON summary built per request:
-posts per platform (total, last 24 h, last seen), mentions-ranked trending symbols, the
+posts per platform (total, last 24 h, last seen, and whether the circuit breaker in
+`throttle_state` has it blocked, and why), mentions-ranked trending symbols, the
 operational tables' row counts, the newest posts, and the last scrape's report
 (`logs/scrape-run.json`). A database that cannot be reached answers 503 with the reason,
 and the page says so, rather than the request hanging: the engine here waits
@@ -59,8 +60,34 @@ def snippet(title: str | None, body: str | None, limit: int = SNIPPET_CHARS) -> 
     return text if len(text) <= limit else text[: limit - 1] + "\N{HORIZONTAL ELLIPSIS}"
 
 
+def breaker_states(conn: Connection, now: datetime) -> dict[str, dict[str, Any]]:
+    """Per platform the circuit breaker has tripped on: whether it is blocked right now,
+    until when, why, and how many failures in a row.
+
+    A platform that failed but whose block has run out is still listed, unblocked: it is
+    due a retry, and the last one failed. One with no failures and no block is not.
+    """
+    t = schema.throttle_state
+    found: dict[str, dict[str, Any]] = {}
+    for r in conn.execute(select(t)):
+        until = as_utc(r.blocked_until) if r.blocked_until is not None else None
+        blocked = until is not None and until > now
+        if not blocked and not r.consecutive_failures:
+            continue
+        found[r.platform] = {
+            "blocked": blocked,
+            "blockedUntil": _iso(until),
+            "reason": r.reason,
+            "failures": int(r.consecutive_failures or 0),
+        }
+    return found
+
+
 def platform_rows(conn: Connection, now: datetime) -> list[dict[str, Any]]:
-    """Per platform: posts held, posts first seen in the last 24 h, the newest sighting."""
+    """Per platform: posts held, posts first seen in the last 24 h, the newest sighting,
+    and the circuit breaker's state (`breaker_states`), so a platform that stopped
+    collecting says why instead of showing only an old "last seen". A platform with a
+    tripped breaker and no posts yet gets a row of its own."""
     t = schema.posts
     since = now - timedelta(days=1)
     day = func.sum(case((t.c.first_seen_at >= since, 1), else_=0))
@@ -74,15 +101,20 @@ def platform_rows(conn: Connection, now: datetime) -> list[dict[str, Any]]:
         .group_by(t.c.platform)
         .order_by(t.c.platform)
     )
-    return [
-        {
+    breakers = breaker_states(conn, now)
+    found = {
+        r.platform: {
             "platform": r.platform,
             "posts": int(r.posts),
             "lastDay": int(r.last_day or 0),
             "lastSeen": _iso(r.last_seen),
         }
         for r in rows
-    ]
+    }
+    for platform in breakers.keys() - found.keys():
+        found[platform] = {"platform": platform, "posts": 0, "lastDay": 0, "lastSeen": None}
+    idle = {"blocked": False, "blockedUntil": None, "reason": None, "failures": 0}
+    return [{**found[p], **breakers.get(p, idle)} for p in sorted(found)]
 
 
 def recent_posts(conn: Connection, limit: int = RECENT_LIMIT) -> list[dict[str, Any]]:
@@ -238,6 +270,7 @@ color:var(--bad);display:none}
 <h1>Social Scraper</h1>
 <div class="sub" id="sub">loading...</div>
 <div class="banner" id="banner"></div>
+<div class="banner" id="blocked"></div>
 <div class="grid">
 <section class="card"><h2>Last scrape</h2><div id="run"></div></section>
 <section class="card"><h2>Tables</h2><table id="tables"></table></section>
@@ -278,6 +311,17 @@ function rows(table, head, body) {
 }
 function wrap(node) { const td = el("td"); td.append(node); return td; }
 const num = (n) => [Number(n).toLocaleString(), "n"];
+function until(iso) {
+  const s = Math.max(0, (new Date(iso).getTime() - Date.now()) / 1000);
+  if (s < 5400) return "for " + Math.round(s / 60) + " min";
+  return "for " + Math.round(s / 3600) + " h";
+}
+function status(p) {
+  const why = p.reason ? ": " + p.reason : "";
+  if (p.blocked) return ["BLOCKED " + until(p.blockedUntil) + why, "bad"];
+  if (p.failures) return ["failing (" + p.failures + " in a row)" + why, "warn"];
+  return ["ok", "ok"];
+}
 function render(d) {
   $("sub").textContent = "updated " + new Date(d.generatedAt).toLocaleString();
   const run = $("run"); run.replaceChildren();
@@ -293,8 +337,13 @@ function render(d) {
   }
   rows($("tables"), [["table"], ["rows", "n"]],
     Object.entries(d.tables).map(([k, v]) => [[k], num(v)]));
-  rows($("platforms"), [["platform"], ["posts", "n"], ["new, 24 h", "n"], ["last seen"]],
-    d.platforms.map((p) => [[p.platform], num(p.posts), num(p.lastDay), [ago(p.lastSeen)]]));
+  rows($("platforms"),
+    [["platform"], ["posts", "n"], ["new, 24 h", "n"], ["last seen"], ["status"]],
+    d.platforms.map((p) => [[p.platform], num(p.posts), num(p.lastDay), [ago(p.lastSeen)],
+      status(p)]));
+  const blocked = d.platforms.filter((p) => p.blocked).map((p) => p.platform);
+  $("blocked").textContent = blocked.length ? "blocked: " + blocked.join(", ") : "";
+  $("blocked").style.display = blocked.length ? "block" : "none";
   const tags = $("trending"); tags.replaceChildren();
   if (!d.trending.length) tags.append(el("span", "none"));
   d.trending.forEach((t) => tags.append(el("span", t.symbol + " " + t.posts)));
