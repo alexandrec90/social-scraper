@@ -139,7 +139,7 @@ def test_the_exclusion_devkit_rendered_for_a_day_is_dropped_with_its_reason(tmp_
     )
     pins = "  # The revs `.pre-commit-config.yaml` pins.\n"
     why = " `pre-commit-hooks` stays out: its{}releases are mostly majors.\n"
-    # On one line as the template had it, and wrapped as d2r-tools copied it.
+    # On one line as the template had it, and wrapped as one project copied it.
     for number, gap in enumerate((" ", "\n  # ")):
         text = grouped.replace(pins, pins.rstrip("\n") + why.format(gap))
         assert text.count("stays out") == 1
