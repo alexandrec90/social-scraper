@@ -117,6 +117,20 @@ def test_platform_rows_mark_a_blocked_platform_with_its_reason(db):
     assert (x["blocked"], x["blockedUntil"], x["reason"], x["failures"]) == (False, None, None, 0)
 
 
+def test_a_blocked_platform_names_the_pc_its_person_s_step_is_for(db, monkeypatch):
+    """The owner has four PCs, each with this checkout, and was told only to run `login x`
+    "in social-scraper" (2026-12-24). A block stored before the fix is named too."""
+    monkeypatch.setattr("socket.gethostname", lambda: "PC-B")
+    locked = "challenged: locked -- a person's step: run `login x`"
+    with db.begin() as conn:
+        conn.execute(
+            schema.throttle_state.insert(), [breaker("x", NOW + timedelta(hours=22), locked, 2)]
+        )
+    with db.connect() as conn:
+        reason = dashboard.breaker_states(conn, NOW)["x"]["reason"]
+    assert reason == "challenged: locked -- a person's step: on PC-B, run `login x`"
+
+
 def test_breaker_states_keep_a_lapsed_block_that_last_failed_as_unblocked(db):
     with db.begin() as conn:
         conn.execute(

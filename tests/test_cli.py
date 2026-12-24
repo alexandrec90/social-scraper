@@ -576,7 +576,7 @@ def test_a_failed_scrape_names_its_first_error_without_the_url(tmp_path):
     assert line.endswith("scrape-run.json")
 
 
-def test_a_locked_x_account_is_filed_as_a_persons_step_kept_whole(tmp_path):
+def test_a_locked_x_account_is_filed_as_a_persons_step_kept_whole(tmp_path, monkeypatch):
     """devkit 12ffcf82: X locked the scraper's account and devkit sent a fixer, which can
     give X no captcha. The line now carries devkit's marker, `harness_triage.PERSON_STEP`,
     and the step after it survives the 160-character cut that the error itself gets."""
@@ -584,11 +584,12 @@ def test_a_locked_x_account_is_filed_as_a_persons_step_kept_whole(tmp_path):
     from social_scraper.throttle import PERSON_STEP
     from social_scraper.x.scraper import X_UNLOCK, classify
 
+    monkeypatch.setattr("socket.gethostname", lambda: "PC-B")
     assert PERSON_STEP == "a person's step:"  # devkit's spelling, which it reads by text
     outcome, detail = classify(PageResult(200, "https://x.com/account/access"))
     errors = [f"x: {outcome}: {'padding ' * 30}{detail}"]
     line = cli.outcome_line(RunReport("t", errors=errors), tmp_path / "scrape-run.json")
-    assert f"{PERSON_STEP} {X_UNLOCK} -- details in" in line
+    assert f"{PERSON_STEP} on PC-B, {X_UNLOCK} -- details in" in line
     assert "padding " * 30 not in line  # the error before the step is still cut
 
 
@@ -605,10 +606,24 @@ def test_an_ok_scrape_still_names_the_step_a_paused_x_waits_on(
     locked = Block(now - timedelta(hours=1), f"challenged: locked -- {PERSON_STEP} {X_UNLOCK}", 2)
     DbThrottleStore(engine).set_block(X, locked, now)
     monkeypatch.setattr(cli, "run_cycle", lambda *a, **kw: RunReport("t"))
+    monkeypatch.setattr("socket.gethostname", lambda: "PC-B")
     assert cmd_scrape(settings, engine, scrape_args("all")) == 0
     out = capsys.readouterr().out
-    assert f"ok -- x -- {PERSON_STEP} {X_UNLOCK} -- details in" in out
-    assert report_body(settings)["owed"] == [f"x -- {PERSON_STEP} {X_UNLOCK}"]
+    assert f"ok -- x -- {PERSON_STEP} on PC-B, {X_UNLOCK} -- details in" in out
+    assert report_body(settings)["owed"] == [f"x -- {PERSON_STEP} on PC-B, {X_UNLOCK}"]
+
+
+def test_status_names_the_pc_a_paused_platform_s_step_is_for(
+    settings, engine, monkeypatch, capsys
+):
+    from social_scraper.throttle import PERSON_STEP
+
+    now = datetime.now(UTC)
+    locked = Block(now + timedelta(hours=1), f"locked -- {PERSON_STEP} log in", 1)
+    DbThrottleStore(engine).set_block(X, locked, now)
+    monkeypatch.setattr("socket.gethostname", lambda: "PC-B")
+    assert cmd_status(settings, engine, argparse.Namespace()) == 0
+    assert f"(locked -- {PERSON_STEP} on PC-B, log in)" in capsys.readouterr().out
 
 
 def test_an_ok_scrape_names_a_deferred_export(tmp_path):

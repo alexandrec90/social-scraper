@@ -203,8 +203,8 @@ and every notice -- on success too. The terminal gets a status line and that pat
 when the cycle failed -- database unreachable, browser crash, a platform erroring, a
 failed export -- and 0 when a platform was deliberately left alone (outside X active
 hours, budget spent, circuit breaker open). While X waits on something only you can do,
-such as unlocking its account, the `ok` line names that step; `login x` takes it and ends
-the pause. It first waits a random 0-20% of
+such as unlocking its account, the `ok` line and the dashboard name that step and the PC
+to take it on; `login x` there takes it and ends the pause. It first waits a random 0-20% of
 `CYCLE_MINUTES`, so a fixed scheduler grid does not become a fixed request interval;
 `--now` skips the wait for a run by hand. No page load starts after three quarters of a
 cycle, counted from the scheduler's fire when devkit names it (`DEVKIT_FIRED_AT`) and
