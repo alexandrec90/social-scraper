@@ -1,5 +1,5 @@
 {
-  "devkit_tag": "v0.11.154",
+  "devkit_tag": "v0.11.155",
   "files": {
     ".claude/engineering-evidence.md": "fdd686ed163f0e3f484b6016b098c67520f1fbbf5d3c84e9ef3dbc099923aebd",
     ".claude/fixer.md": "022e74b9d078c9646d69e43930e8a844c23390094020d05c0b1af68967c4bb15",
@@ -59,7 +59,7 @@
     "scripts/hooks/tests/test_lint_fix.py": "deb89c25df49464aacf13e128ca82e01e1f0aa50fa50d46eb186caf7e0343ae9",
     "scripts/hooks/tests/test_log_wrap.py": "963899d023021511760ab8fbf2903aea083a03c1b3f45c8de88ade95578a33a8",
     "scripts/hooks/tests/test_merge_dependabot_prs.py": "6b1a463ebbe79d6369a2f63520fcb8da3d45b98427ad2afe72c930b834073816",
-    "scripts/hooks/tests/test_project_dependabot.py": "2cfb053b7eef00023f981f44c0b5a97252ca803fe6626ba613659fb1972980fa",
+    "scripts/hooks/tests/test_project_dependabot.py": "e817cc496368d37ac8dcdf94659835bce1881863fef7700a58fb3b5bcf5e1a53",
     "scripts/hooks/tests/test_project_settings.py": "0cb3ba7d02be8dcd14f5cd901d0b02f4779fb10f5c9c65d3ca5d3fcf460c66b7",
     "scripts/hooks/tests/test_repo_contract.py": "f0357ba8244b82728d5f6c71f92b812f75d4253531b5f274273b706381ecb1a9",
     "scripts/hooks/tests/test_report_harness_defect.py": "f35709dbfd8ccffa1b84f0ab310a506a347be730d97e512b88404435b844c3ac",
@@ -92,7 +92,7 @@
     "scripts/land_check.py": "5a26a3c20f89ec9b231c02c1572ac0be805525bf15753f83c45b08fa180bd29e",
     "scripts/log-wrap.py": "d4ec6b20b535aa2aef60cc0744360c55388fbc6f98e63a9a71bf5064356a4aea",
     "scripts/merge-dependabot-prs.py": "43a444f1c4325e23f84b2a055e8d793084cd3ba9b1230545b349721bf2779461",
-    "scripts/project_dependabot.py": "1e9ef22a1ddafd4e00524f8f9d06d72645119a3485ec582f3906c4724f224d11",
+    "scripts/project_dependabot.py": "850bc2d04818cd31acc0773baab73ac31f2f3e80e9745a7d0467081f92673478",
     "scripts/project_settings.py": "885908e10a813617ba86f22b58fab003fc6250979eb382b07e9d926a8ccb417a",
     "scripts/pytest-plugins/devkit_temproot.py": "e0abf56391913ebbac48607d649857defe4979f838e5fb929491578ee863c2d6",
     "scripts/report-workflow-failure.py": "ff3a73eb4e4a7df12ee7ff0080df4c4286b4b86620ea4a72ff5d47295c84b0ed",
