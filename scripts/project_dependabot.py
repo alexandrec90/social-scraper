@@ -41,23 +41,30 @@ FLOOR_KEEPING_STRATEGY = "lockfile-only"
 # Strategies devkit once rendered itself that turned out to raise floors anyway, so a
 # project holding one holds devkit's mistake rather than a decision of its own.
 RETIRED_STRATEGIES = frozenset({"increase-if-necessary"})
-# The `pre-commit` entry's `groups:` as devkit rendered it until 2026-12-24, and since:
-# `with_named_hook_group`. `pre-commit-hooks` stays out of the group because its releases
-# are mostly majors.
-HOOK_GROUP_BY_TYPE = (
-    "groups:",
-    "  minor-and-patch:",
-    "    update-types:",
-    '      - "minor"',
-    '      - "patch"',
-)
+# The `pre-commit` entry's `groups:`: as devkit renders it, and the two it rendered until
+# 2026-12-24, which `with_named_hook_group` replaces.
 HOOK_GROUP_BY_NAME = (
     "groups:",
     "  minor-and-patch:",
     "    patterns:",
     '      - "*"',
-    "    exclude-patterns:",
-    '      - "*/pre-commit-hooks"',
+)
+RETIRED_HOOK_GROUPS = (
+    (
+        "groups:",
+        "  minor-and-patch:",
+        "    update-types:",
+        '      - "minor"',
+        '      - "patch"',
+    ),
+    (*HOOK_GROUP_BY_NAME, "    exclude-patterns:", '      - "*/pre-commit-hooks"'),
+)
+# The reason the template's comment gave for that exclusion, however a project wrapped it.
+_EXCLUSION_REASON = re.compile(
+    r"[\s#]*"
+    + r"[\s#]+".join(
+        map(re.escape, "`pre-commit-hooks` stays out: its releases are mostly majors.".split())
+    )
 )
 
 _HEAD = re.compile(r"(\s*-\s*)package-ecosystem:\s*['\"]?([\w-]+)")
@@ -148,17 +155,33 @@ def with_floor_keeping(text: str) -> tuple[str, list[str]]:
     return "".join(lines), [ecosystem for _index, ecosystem in changed]
 
 
+def _retired_hook_group(lines: list[str], index: int, indent: int) -> int:
+    """How many lines the `RETIRED_HOOK_GROUPS` block starting at `index` takes, 0 for none."""
+    for group in RETIRED_HOOK_GROUPS:
+        size = len(group)
+        if [row.rstrip() for row in lines[index : index + size]] != [
+            " " * indent + row for row in group
+        ]:
+            continue
+        after = next(filter(_is_code, lines[index + size :]), "")
+        if len(after) - len(after.lstrip()) <= indent:
+            return size
+        # Else the group, or `groups:`, goes on: the project added to it.
+    return 0
+
+
 def with_named_hook_group(text: str) -> str:
-    """`text` with the `pre-commit` group devkit once rendered selecting hooks by name.
+    """`text` with a `pre-commit` group devkit once rendered selecting every hook by name.
 
     Dependabot's `semver_grouping_rules.rb` leaves a dependency out of an `update-types`
     group when its version does not parse, and a pre-commit version is the rev as
     written: `v0.16.0` does not. So that group held no such hook, and each came as a PR of
-    its own (819f3d96). Only a `groups:` that is exactly `HOOK_GROUP_BY_TYPE`, comments
-    included, is replaced: any other is the project's own.
+    its own (819f3d96). The group by name that replaced it left `pre-commit-hooks` out as
+    mostly majors, which it is not, so its minors still came alone (f032dc4e); the comment
+    saying so goes with it. Only a `groups:` that is exactly one of `RETIRED_HOOK_GROUPS`,
+    comments included, is replaced: any other is the project's own.
     """
     lines = text.splitlines(keepends=True)
-    size = len(HOOK_GROUP_BY_TYPE)
     dash: int | None = None  # the open pre-commit entry's column; None outside one
     for index, line in enumerate(lines):
         if not _is_code(line):
@@ -168,16 +191,12 @@ def with_named_hook_group(text: str) -> str:
             dash = indent if head.group(2) == "pre-commit" else None
         elif dash is not None and indent <= dash:
             dash = None
-        margin = " " * indent
-        block = [row.rstrip() for row in lines[index : index + size]]
-        if dash is None or block != [margin + row for row in HOOK_GROUP_BY_TYPE]:
+        size = _retired_hook_group(lines, index, indent) if dash is not None else 0
+        if not size:
             continue
-        after = next(filter(_is_code, lines[index + size :]), "")
-        if len(after) - len(after.lstrip()) > indent:
-            continue  # the group, or `groups:`, goes on: the project added to it
         ending = "\r\n" if line.endswith("\r\n") else "\n"
-        lines[index : index + size] = [margin + row + ending for row in HOOK_GROUP_BY_NAME]
-        return "".join(lines)
+        lines[index : index + size] = [" " * indent + row + ending for row in HOOK_GROUP_BY_NAME]
+        return _EXCLUSION_REASON.sub("", "".join(lines), count=1)
     return text
 
 
