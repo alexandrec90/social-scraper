@@ -1,12 +1,12 @@
 {
-  "devkit_tag": "v0.11.153",
+  "devkit_tag": "v0.11.154",
   "files": {
-    ".claude/engineering-evidence.md": "7e1430d9544702bf820d0d79aaa39be4bb7e8ef870be826c6916bcbc14db316b",
+    ".claude/engineering-evidence.md": "fdd686ed163f0e3f484b6016b098c67520f1fbbf5d3c84e9ef3dbc099923aebd",
     ".claude/fixer.md": "022e74b9d078c9646d69e43930e8a844c23390094020d05c0b1af68967c4bb15",
     ".claude/hooks/session-start.sh": "b24d6984809d5ae04ef36aa16a1dea0fbfd11c6b2f70c7d2ed3c935e312a4de2",
     ".claude/rules/authoring.md": "6b2ac11c4fbfe094c1c7b4fa64406d8a5af6fef57467090848c3983dd076ea11",
     ".claude/rules/dashboards.md": "b6e8b339ab1e33ea83a63adc934e943ecddfcf4be5ee715b8b0ed505eb446b33",
-    ".claude/rules/engineering.md": "6b9a675e502fe63898ceabbbb3474419c717ce183a7d5a22f6d95eb47aac5651",
+    ".claude/rules/engineering.md": "c7b6c6601de29ced81ed7d7419256e32b10409c186093b5fba20f0a2db499923",
     ".claude/rules/local-e2e.md": "86a93166d4389ee4cbb84c8d32b95cb7101b37155bcfefed2021c96791762e81",
     ".claude/rules/session-scope.md": "18a1ca1d40af65c00f5744a20c109da4056adfd350839793c99e612393d6530d",
     ".claude/ship-intent.md": "a7901d3bf66c722dab2a565c348039203d0004eb6531ef782f727a3a5077016a",
