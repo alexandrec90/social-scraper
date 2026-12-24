@@ -5,6 +5,8 @@ extend-exclude = [".agents"]
 force-exclude = true
 
 [lint]
+# E711, E712, RUF100: from devkit's templates/core/ruff.toml.tmpl, which says why.
+unfixable = ["E711", "E712", "RUF100"]
 # Correctness and security only. `.claude/rules/engineering.md` is the policy: lint
 # catches the problems a reviewer reads past, and "anything a formatter can decide" is
 # off.
@@ -36,7 +38,8 @@ select = ["E", "F", "B", "ASYNC", "S", "RUF"]
 #
 # Still on: E402, E711/E712/E713/E714 (comparison bugs), E721, E722 (bare except),
 # E902, E999. Those catch real defects.
-ignore = ["E101", "E401", "E501", "E701", "E702", "E703", "E731", "E741", "E742", "E743"]
+# RUF005: from devkit's templates/core/ruff.toml.tmpl, which says why.
+ignore = ["RUF005", "E101", "E401", "E501", "E701", "E702", "E703", "E731", "E741", "E742", "E743"]
 
 [lint.per-file-ignores]
 # CLI / diagnostic tooling: these scripts orchestrate trusted
