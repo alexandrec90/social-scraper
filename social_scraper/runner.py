@@ -172,6 +172,8 @@ class RunReport:
     # The cycle's page loads the network answered, and those it gave no answer at all.
     answered_loads: int = 0
     unanswered_loads: int = 0
+    # The steps only a person can take that a platform still waits on (`owed_steps`).
+    owed: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -213,6 +215,16 @@ def previous_lake_down(logs_dir: Path) -> datetime | None:
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return when if when is not None and when.tzinfo is not None else None
+
+
+def previous_owed(logs_dir: Path) -> list[str]:
+    """The person's steps the last cycle's report says are owed; none when there is no
+    report to read."""
+    try:
+        owed = json.loads((logs_dir / REPORT_FILE).read_text(encoding="utf-8"))["owed"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [step for step in owed if isinstance(step, str)] if isinstance(owed, list) else []
 
 
 def judge_lake(report: RunReport, previous: datetime | None, now: datetime) -> None:
@@ -279,9 +291,10 @@ def before_devkit_ends(deadline: datetime, ends: str | None) -> datetime:
 def stuck_report(started_at: str, now: datetime, logs_dir: Path) -> RunReport:
     """The report of a cycle its hard deadline ended: a timeout of the cycle, judged as
     any timeout is (`judge_timeouts`) -- one is the machine, three running fail it -- and
-    the bucket's outage and the offline streak carried on, since it finished neither the
-    export nor its crawls."""
+    the bucket's outage, the offline streak and the steps a person owes carried on, since
+    it finished neither the export nor its crawls and may be stuck on the database."""
     report = RunReport(started_at=started_at, finished_at=now.isoformat(), timeouts=[STUCK])
+    report.owed = previous_owed(logs_dir)
     judge_timeouts(report, previous_streak(logs_dir))
     judge_lake(report, previous_lake_down(logs_dir), now)
     judge_offline(report, previous_streak(logs_dir, OFFLINE_STREAK))

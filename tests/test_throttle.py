@@ -11,6 +11,7 @@ from social_scraper.throttle import (
     ERROR_STREAK,
     LOGIN_REQUIRED,
     OK,
+    PERSON_STEP,
     RATE_LIMITED,
     SERVER_ERROR,
     TIMED_OUT,
@@ -23,7 +24,22 @@ from social_scraper.throttle import (
     Policy,
     Throttle,
     in_active_hours,
+    owed_steps,
+    step_taken,
 )
+
+
+def test_a_person_s_step_is_owed_until_a_load_succeeds_or_they_take_it():
+    store = MemoryThrottleStore()
+    locked = f"challenged: locked -- {PERSON_STEP} log in"
+    store.set_block("x", Block(NOW + timedelta(hours=1), locked, 2), NOW)
+    store.set_block("reddit", Block(NOW + timedelta(hours=1), "rate_limited: 429", 1), NOW)
+    assert owed_steps(store, ("reddit", "x", "bluesky")) == [f"x -- {PERSON_STEP} log in"]
+    assert step_taken(store, "x", NOW)
+    assert store.get_block("x") == Block(None, None, 2), "the streak still escalates"
+    assert owed_steps(store, ("x",)) == []
+    assert not step_taken(store, "x", NOW) and not step_taken(store, "reddit", NOW)
+    assert store.get_block("reddit").blocked_until, "a pause no person can lift stays"
 
 
 def make(clock=None, **over):

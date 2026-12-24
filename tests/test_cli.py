@@ -592,6 +592,25 @@ def test_a_locked_x_account_is_filed_as_a_persons_step_kept_whole(tmp_path):
     assert "padding " * 30 not in line  # the error before the step is still cut
 
 
+def test_an_ok_scrape_still_names_the_step_a_paused_x_waits_on(
+    settings, engine, monkeypatch, capsys
+):
+    """devkit c385011e: every cycle while X was paused on its lock said a bare `ok`, which
+    devkit read as the step taken, so the lock left the owner's list half an hour after
+    each daily failure. The pause itself is over here: the lock is what is still owed."""
+    from social_scraper.throttle import PERSON_STEP
+    from social_scraper.x.scraper import X_UNLOCK
+
+    now = datetime.now(UTC)
+    locked = Block(now - timedelta(hours=1), f"challenged: locked -- {PERSON_STEP} {X_UNLOCK}", 2)
+    DbThrottleStore(engine).set_block(X, locked, now)
+    monkeypatch.setattr(cli, "run_cycle", lambda *a, **kw: RunReport("t"))
+    assert cmd_scrape(settings, engine, scrape_args("all")) == 0
+    out = capsys.readouterr().out
+    assert f"ok -- x -- {PERSON_STEP} {X_UNLOCK} -- details in" in out
+    assert report_body(settings)["owed"] == [f"x -- {PERSON_STEP} {X_UNLOCK}"]
+
+
 def test_an_ok_scrape_names_a_deferred_export(tmp_path):
     """A deferred export is not a failure, but a lake falling behind must show in the log."""
     export = [{"dataset": "a", "deferred": "out of export time"}, {"dataset": "b"}]
@@ -633,6 +652,9 @@ def test_scrape_exits_0_when_every_platform_is_deliberately_paused(settings, eng
     cache = settings.data_dir / "symbols" / "nasdaqtraded.txt"
     cache.parent.mkdir(parents=True)
     cache.write_text("Nasdaq Traded|Symbol|Security Name|Test Issue\n")
+    # The two paused below and no other: the default list grew five more, which this test
+    # then crawled for real, in a browser, for minutes a run (2026-12-24).
+    settings.scrape_platforms = "reddit,x"
     # Both windows are pinned to the wall clock, which this path reads directly. Reddit's
     # default rest (6-24) would otherwise skip it as "outside active hours" before its
     # circuit is consulted, red only overnight. X's window starts two hours out, so an
@@ -877,13 +899,33 @@ def test_main_scrape_is_headless_unless_headed(tmp_path, monkeypatch, argv, head
     assert seen == {"headless": headless, "minimized": minimized}
 
 
-def test_main_login_opens_the_profile(tmp_path, monkeypatch):
+def test_main_login_opens_the_profile_and_lifts_the_pause(tmp_path, monkeypatch, capsys):
+    from social_scraper.throttle import PERSON_STEP
+
+    url = f"sqlite:///{(tmp_path / 'db.sqlite').as_posix()}"
     opened = {}
+    monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         "social_scraper.browser.open_for_login",
         lambda profile, channel, url: opened.update(profile=profile, url=url),
     )
+    assert main(["init-db"]) == 0
+    store, now = DbThrottleStore(make_engine(url)), datetime.now(UTC)
+    store.set_block(X, Block(now + timedelta(hours=20), f"locked -- {PERSON_STEP} log in", 2), now)
     assert main(["login", "x"]) == 0
     assert opened["url"] == cli.LOGIN_URLS["x"]
     assert opened["profile"].name == "x"
+    assert store.get_block(X) == Block(None, None, 2)
+    assert "x's pause is lifted" in capsys.readouterr().out
+
+
+def test_a_login_with_the_database_down_still_counts(settings, monkeypatch, capsys):
+    """The sign-in is in the browser profile by then."""
+
+    def down(_url):
+        raise OperationalError("select 1", {}, Exception("refused"))
+
+    monkeypatch.setattr(cli.repository, "make_engine", down)
+    cli.lift_pause(settings, X)
+    assert "signed in, but x's pause could not be read: OperationalError" in capsys.readouterr().out

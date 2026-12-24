@@ -59,6 +59,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from social_scraper import backfill, dashboard, scratch, watchdog
 from social_scraper.archive import lens
@@ -73,7 +74,7 @@ from social_scraper.hackernews import dumps as hn_dumps
 from social_scraper.models import LOGIN_PLATFORMS, PLATFORMS, REDDIT, X
 from social_scraper.polymarket import store as polymarket_store
 from social_scraper.reddit import dumps
-from social_scraper.throttle import PERSON_STEP
+from social_scraper.throttle import PERSON_STEP, owed_steps, step_taken
 from social_scraper.runner import (
     ENDS_AT_ENV,
     FIRED_AT_ENV,
@@ -229,13 +230,27 @@ def scrape_cycle(
         print(f"waiting {wait:.0f} s so the start is off the clock grid (--now to skip)")
         time.sleep(wait)
     schema.create_all(engine)
-    return run_cycle(
-        settings,
-        engine,
-        platforms_of(args.platform, settings.enabled_platforms),
-        export=not args.no_export,
-        deadline=deadline,
-    )
+    platforms = platforms_of(args.platform, settings.enabled_platforms)
+    report = run_cycle(settings, engine, platforms, export=not args.no_export, deadline=deadline)
+    report.owed = owed_steps(DbThrottleStore(engine), platforms)
+    return report
+
+
+def lift_pause(settings: Settings, platform: str) -> None:
+    """After a sign-in by hand: end the pause that was waiting for it (`step_taken`).
+
+    Without it the scrape went on skipping X for up to `block_cooldown_max` after the
+    person had cleared the lock. The sign-in is saved in the profile either way, so a
+    database that is down costs only the wait."""
+    try:
+        engine = repository.make_engine(settings.database_url)
+        schema.create_all(engine)
+        lifted = step_taken(DbThrottleStore(engine), platform, datetime.now(UTC))
+    except SQLAlchemyError as exc:
+        print(f"signed in, but {platform}'s pause could not be read: {type(exc).__name__}")
+        return
+    if lifted:
+        print(f"{platform}'s pause is lifted; the next scrape tries it again")
 
 
 def outcome_line(report: RunReport, path: Path) -> str:
@@ -248,9 +263,13 @@ def outcome_line(report: RunReport, path: Path) -> str:
     so is a crawl that timed out short of `TIMEOUT_STREAK_FAILS` cycles running, a
     bucket that has taken nothing for less than `LAKE_DOWN_FAILS_AFTER`, and a machine
     with no network short of `OFFLINE_STREAK_FAILS` cycles running.
+
+    An ok line also names, whole, each step a person still owes (`owed_steps`): devkit
+    takes a pass that names none as proof the step was taken, and retired X's lock from
+    the owner's list half an hour after filing it, each day (c385011e, 2026-12-24).
     """
     if report.ok:
-        notes = []
+        notes = list(report.owed)
         if report.offline:
             streak = f"{report.offline_streak} of {OFFLINE_STREAK_FAILS} before it fails"
             notes.append(f"offline: {report.offline} ({streak})")
@@ -502,6 +521,7 @@ def main(argv: list[str] | None = None) -> int:
         open_for_login(
             settings.profile_dir(args.platform), settings.browser_channel, LOGIN_URLS[args.platform]
         )
+        lift_pause(settings, args.platform)
         return 0
     if args.command == "dashboard":
         dashboard.serve(
