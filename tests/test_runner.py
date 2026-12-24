@@ -433,6 +433,13 @@ def x_shell_browser() -> FakeBrowser:
     return browser
 
 
+@pytest.fixture(autouse=True)
+def no_dwelling(monkeypatch):
+    """A crawl of X dwells 4 to 12 real seconds between scrolls, on a fake page too: two
+    minutes of this file's run. `tests/test_throttle.py` owns what a dwell does."""
+    monkeypatch.setattr(runner.Throttle, "dwell", lambda self, lo=0.0, hi=0.0: None)
+
+
 @pytest.fixture
 def feed_settings(settings):
     """StockTwits and X crawlable, one after the other in this thread."""
@@ -628,6 +635,17 @@ def test_a_stuck_report_carries_the_offline_streak(tmp_path):
     runner.write_report(runner.RunReport("earlier", offline_streak=4), tmp_path)
     report = runner.stuck_report("t", datetime.now(UTC), tmp_path)
     assert report.offline_streak == 4
+
+
+def test_a_stuck_report_carries_the_step_a_person_owes(tmp_path):
+    """A cycle stuck on the database cannot ask the breaker, and an ok line naming no
+    step reads to devkit as the step taken."""
+    assert runner.previous_owed(tmp_path) == []
+    owed = ["x -- a person's step: log in"]
+    runner.write_report(runner.RunReport("earlier", owed=owed), tmp_path)
+    assert runner.stuck_report("t", datetime.now(UTC), tmp_path).owed == owed
+    (tmp_path / runner.REPORT_FILE).write_text('{"owed": 3}', encoding="utf-8")
+    assert runner.previous_owed(tmp_path) == []
 
 
 def test_policy_for_carries_the_cycle_deadline(settings):

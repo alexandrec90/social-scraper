@@ -34,7 +34,7 @@ import logging
 import random
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -165,6 +165,32 @@ class MemoryThrottleStore:
 
     def set_block(self, platform: str, block: Block, now: datetime) -> None:
         self.blocks[platform] = block
+
+
+def owed_steps(store: ThrottleStore, platforms: Iterable[str]) -> list[str]:
+    """`<platform> -- <PERSON_STEP> <step>` for each platform whose last failure named a
+    step only a person can take and which has not loaded a page since.
+
+    Read off the breaker's reason, not off a cycle's skip: the reason outlives the pause,
+    and a skip for the active hours says nothing of the lock behind it."""
+    owed = []
+    for platform in platforms:
+        _, marker, step = (store.get_block(platform).reason or "").partition(PERSON_STEP)
+        if marker:
+            owed.append(f"{platform} -- {marker}{step}")
+    return owed
+
+
+def step_taken(store: ThrottleStore, platform: str, now: datetime) -> bool:
+    """Lift the pause a person's step was owed for, once they took it; whether one was.
+
+    The streak is kept: if the platform challenges the next load all the same, the
+    cooldown goes on doubling from where it was. A pause of any other kind stays."""
+    block = store.get_block(platform)
+    if PERSON_STEP not in (block.reason or ""):
+        return False
+    store.set_block(platform, Block(None, None, block.consecutive_failures), now)
+    return True
 
 
 def in_active_hours(hours: tuple[int, int] | None, local_hour: int) -> bool:
