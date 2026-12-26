@@ -169,7 +169,7 @@ def run_summary(report: dict[str, Any] | None) -> dict[str, Any] | None:
         "startedAt": report.get("started_at"),
         "finishedAt": report.get("finished_at"),
         "ok": not report.get("errors"),
-        "errors": list(report.get("errors") or []),
+        "errors": [name_pc(e) for e in report.get("errors") or []],
         "timeouts": list(report.get("timeouts") or []),
         "offline": report.get("offline"),
         "lakeDownSince": report.get("lake_down_since"),

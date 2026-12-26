@@ -256,6 +256,18 @@ def test_run_summary_of_a_failed_run():
     }
 
 
+def test_the_last_run_card_names_the_pc_its_error_s_person_s_step_is_for(monkeypatch):
+    """QA of #243 (2026-12-25): the Platforms table named the PC, and the card above it
+    still told the owner only to run `login x`, as an error of the run that hit the lock."""
+    monkeypatch.setattr("socket.gethostname", lambda: "PC-B")
+    locked = "x: challenged: locked -- a person's step: run `login x`"
+    summary = dashboard.run_summary({"errors": [locked, "reddit: boom"]})
+    assert summary["errors"] == [
+        "x: challenged: locked -- a person's step: on PC-B, run `login x`",
+        "reddit: boom",
+    ]
+
+
 def test_run_summary_tolerates_a_sparse_report_and_none():
     assert dashboard.run_summary(None) is None
     summary = dashboard.run_summary({})
