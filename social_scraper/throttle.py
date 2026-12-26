@@ -33,6 +33,7 @@ from __future__ import annotations
 import logging
 import random
 import secrets
+import socket
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -167,9 +168,19 @@ class MemoryThrottleStore:
         self.blocks[platform] = block
 
 
+def name_pc(reason: str, pc: str | None = None) -> str:
+    """`reason`, with any person's step in it saying which PC to take it on: this one.
+
+    Every PC has the checkout, but only the collector's browser profile and database
+    count, and the reason is read where they are. Named as it is shown, not as it is
+    stored: a handoff carries the stored reason to another PC."""
+    said, marker, step = reason.partition(PERSON_STEP)
+    return f"{said}{marker} on {pc or socket.gethostname()},{step}" if marker else reason
+
+
 def owed_steps(store: ThrottleStore, platforms: Iterable[str]) -> list[str]:
-    """`<platform> -- <PERSON_STEP> <step>` for each platform whose last failure named a
-    step only a person can take and which has not loaded a page since.
+    """`<platform> -- <PERSON_STEP> on <this PC>, <step>` for each platform whose last
+    failure named a step only a person can take and which has not loaded a page since.
 
     Read off the breaker's reason, not off a cycle's skip: the reason outlives the pause,
     and a skip for the active hours says nothing of the lock behind it."""
@@ -177,7 +188,7 @@ def owed_steps(store: ThrottleStore, platforms: Iterable[str]) -> list[str]:
     for platform in platforms:
         _, marker, step = (store.get_block(platform).reason or "").partition(PERSON_STEP)
         if marker:
-            owed.append(f"{platform} -- {marker}{step}")
+            owed.append(f"{platform} -- {name_pc(marker + step)}")
     return owed
 
 

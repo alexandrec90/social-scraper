@@ -32,6 +32,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from social_scraper.db import repository, schema
 from social_scraper.models import as_utc
 from social_scraper.runner import REPORT_FILE
+from social_scraper.throttle import name_pc
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ def breaker_states(conn: Connection, now: datetime) -> dict[str, dict[str, Any]]
         found[r.platform] = {
             "blocked": blocked,
             "blockedUntil": _iso(until),
-            "reason": r.reason,
+            "reason": name_pc(r.reason) if r.reason else r.reason,
             "failures": int(r.consecutive_failures or 0),
         }
     return found
