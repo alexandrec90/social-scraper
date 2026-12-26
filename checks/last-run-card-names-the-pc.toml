@@ -1,0 +1,27 @@
+request = """
+I'm seeing this error on dashboard. What does it mean? "BLOCKED for 22 h: challenged:
+account locked or challenged (https://x.com/account/access) -- a person's step: run `uv run
+social-scraper login x` in social-scraper and clear what x.com asks (a captcha or a code)"
+
+(Follow-up.) I have 4 PCs. This information is useless unless it tells me exactly where to
+run it.
+"""
+symptom = """
+#243 named the PC in the dashboard's Platforms table but not in its Last run card. After a
+cycle in which X locks the account (2026-12-22 10:30, 2026-12-23 11:00), that card shows the
+same step as an error of the run, still without the PC to take it on.
+"""
+asked = "2026-12-24"
+# The collector PC: the step has to be taken there, and its dashboard is the one read.
+on = "DESKTOP-B9FC8VP"
+run = ["{python} {checkout}/checks/person_step_pc.py --last-run"]
+# The symptom shows only while the last scrape is one that failed on a step of the owner's.
+case = "steps"
+
+# The case: steps the live dashboard's Last run card asks the owner to take right now.
+[measure.steps]
+min = 1
+
+# Of those, the ones whose text does not name the PC to take them on.
+[measure.unnamed]
+max = 0
