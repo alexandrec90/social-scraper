@@ -613,9 +613,7 @@ def test_an_ok_scrape_still_names_the_step_a_paused_x_waits_on(
     assert report_body(settings)["owed"] == [f"x -- {PERSON_STEP} on PC-B, {X_UNLOCK}"]
 
 
-def test_status_names_the_pc_a_paused_platform_s_step_is_for(
-    settings, engine, monkeypatch, capsys
-):
+def test_status_names_the_pc_a_paused_platform_s_step_is_for(settings, engine, monkeypatch, capsys):
     from social_scraper.throttle import PERSON_STEP
 
     now = datetime.now(UTC)

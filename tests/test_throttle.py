@@ -43,9 +43,7 @@ def test_a_person_s_step_is_owed_until_a_load_succeeds_or_they_take_it(monkeypat
     locked = f"challenged: locked -- {PERSON_STEP} log in"
     store.set_block("x", Block(NOW + timedelta(hours=1), locked, 2), NOW)
     store.set_block("reddit", Block(NOW + timedelta(hours=1), "rate_limited: 429", 1), NOW)
-    assert owed_steps(store, ("reddit", "x", "bluesky")) == [
-        f"x -- {PERSON_STEP} on PC-B, log in"
-    ]
+    assert owed_steps(store, ("reddit", "x", "bluesky")) == [f"x -- {PERSON_STEP} on PC-B, log in"]
     assert step_taken(store, "x", NOW)
     assert store.get_block("x") == Block(None, None, 2), "the streak still escalates"
     assert owed_steps(store, ("x",)) == []
