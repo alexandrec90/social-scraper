@@ -14,6 +14,7 @@ well. The local copy is the staging buffer `.claude/rules/data-lake.md` names an
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import time
 from collections.abc import Callable
@@ -133,11 +134,19 @@ class LocalStore:
         return path.read_bytes()
 
     def put_bytes(self, key: str, data: bytes) -> None:
-        # Write-then-rename: a crash mid-write never leaves a truncated object behind.
+        # Write, flush to disk, then rename: a crash mid-write never leaves a truncated
+        # object behind. The fsync is what makes that hold through a power loss: the
+        # rename is journaled at once, the data only when the cache is written back, so
+        # without it the renamed file can come back its full length in zeros. 2026-11-12:
+        # the machine lost power at 11:10 mid-export, four polymarket_markets partitions
+        # came back zeroed, and every later scrape failed reading them.
         path = self.path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_bytes(data)
+        with tmp.open("wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
         replace_with_retry(tmp, path)
 
     def promote(self, staged: str, key: str) -> None:

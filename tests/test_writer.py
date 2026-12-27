@@ -12,9 +12,11 @@ from social_scraper.archive.lock import TIMEOUT_S, LockTimeout
 from social_scraper.archive.manifest import DatasetSpec
 from social_scraper.archive.store import LocalStore
 from social_scraper.archive.writer import (
+    CORRUPT_SUFFIX,
     KEEP_EXISTING,
     PART_FILE,
     STAGED_SUFFIX,
+    CorruptPartition,
     PartitionResult,
     VerifyError,
     WriteOptions,
@@ -171,6 +173,28 @@ def test_concurrent_writers_never_drop_each_others_catalog_entries(tmp_path, mon
     assert set(listed) == {f"demo/dt=a/{PART_FILE}", f"demo/dt=b/{PART_FILE}"}
     # The locks are released, not left behind for the next writer to wait on.
     assert not list(tmp_path.rglob("*.lock"))
+
+
+def test_an_unreadable_stored_partition_is_moved_aside_and_named(tmp_path):
+    # What a power loss left of four partitions on 2026-11-12: the full length, in zeros.
+    part = tmp_path / "demo/dt=x" / PART_FILE
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"\0" * 64)
+    with pytest.raises(CorruptPartition, match="unreadable") as caught:
+        write_partition(LocalStore(tmp_path), SPEC, "demo/dt=x", rows(("a", 1)), NOW)
+    assert caught.value.key == f"demo/dt=x/{PART_FILE}"
+    assert caught.value.store == str(tmp_path)
+    assert caught.value.aside == f"demo/dt=x/{PART_FILE}{CORRUPT_SUFFIX}"
+    assert not part.exists()
+    assert (tmp_path / caught.value.aside).read_bytes() == b"\0" * 64
+    # Nothing was catalogued, and the next write starts the partition afresh.
+    assert manifest.load(LocalStore(tmp_path), SPEC.name) is None
+    write_partition(LocalStore(tmp_path), SPEC, "demo/dt=x", rows(("a", 1)), NOW)
+    assert pq.read_table(part).num_rows == 1
+
+
+def test_a_corrupt_partition_is_a_verify_error_to_a_caller_that_cannot_rebuild_it():
+    assert issubclass(CorruptPartition, VerifyError)
 
 
 def test_parquet_bytes_round_trip():

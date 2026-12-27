@@ -38,6 +38,21 @@ def test_local_store_round_trip(tmp_path):
     assert s.name == str(tmp_path)
 
 
+def test_local_store_flushes_an_object_to_disk_before_renaming_it(tmp_path, monkeypatch):
+    # Without the fsync a power loss keeps the rename and drops the data: 2026-11-12.
+    events = []
+    real_fsync, real_replace = store.os.fsync, store.replace_with_retry
+    monkeypatch.setattr(store.os, "fsync", lambda fd: (events.append("fsync"), real_fsync(fd)))
+    monkeypatch.setattr(
+        store,
+        "replace_with_retry",
+        lambda src, dst: (events.append(f"replace {src.name}"), real_replace(src, dst)),
+    )
+    LocalStore(tmp_path).put_bytes("a/b.parquet", b"data")
+    assert events == ["fsync", "replace b.parquet.tmp"]
+    assert (tmp_path / "a/b.parquet").read_bytes() == b"data"
+
+
 def test_local_store_missing_is_key_error(tmp_path):
     with pytest.raises(KeyError):
         LocalStore(tmp_path).get_bytes("nope")
