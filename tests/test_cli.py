@@ -42,7 +42,7 @@ from social_scraper.hackernews import dumps as hn_dumps
 from social_scraper.reddit import dumps
 from social_scraper.stocktwits import dumps as stocktwits_dumps
 from social_scraper.x import tweet_dumps
-from social_scraper.db import repository
+from social_scraper.db import repository, schema
 from social_scraper.db.repository import make_engine
 from social_scraper.db.throttle_store import DbThrottleStore
 from social_scraper.models import PLATFORMS, REDDIT, X, AuthorInfo, Post
@@ -779,6 +779,16 @@ def test_export_writes_the_bucket_and_full_resends_every_row(
     assert cmd_export(settings, engine, argparse.Namespace(full=True)) == 0
     out = capsys.readouterr().out
     assert "watermarks cleared" in out and "social_scraper_posts: 1 rows" in out
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_export_adds_a_table_the_previous_release_did_not_have(
+    settings, engine, universe, capsys, full
+):
+    seed(engine, universe)
+    schema.export_rebuilds.drop(engine)
+    assert cmd_export(settings, engine, argparse.Namespace(full=full)) == 0
+    assert "social_scraper_posts: 1 rows" in capsys.readouterr().out
 
 
 def test_export_exits_1_when_it_fails(settings, engine, universe):
