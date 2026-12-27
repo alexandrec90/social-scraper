@@ -118,7 +118,7 @@ says the fault is the check itself: then it repairs the command that broke, or m
 check measure the request, every bound kept or tightened, and a checker judges that edit.
 A check red only over an event older than the fix's install has its start moved to that
 install, and nothing else.
-The second fail goes to the owner. A passed check is measured again on every fire. Measuring the symptom before the
+The second fail goes to a devkit session. A passed check is measured again on every fire. Measuring the symptom before the
 fix is research, and allowed. "Should work" is not a result.
 
 **Measure the symptom on the owner's real content, never on a stand-in.** A speaker fix
