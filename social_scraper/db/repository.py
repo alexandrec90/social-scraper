@@ -351,9 +351,7 @@ def owed_rebuilds(conn: Connection, dataset: str) -> list[tuple[str, str, int]]:
 def settle_rebuild(conn: Connection, dataset: str, store: str, key: str) -> None:
     """Forget what the partition at `key` was owed: its rebuild has been judged."""
     t = schema.export_rebuilds
-    conn.execute(
-        t.delete().where(and_(t.c.dataset == dataset, t.c.store == store, t.c.key == key))
-    )
+    conn.execute(t.delete().where(and_(t.c.dataset == dataset, t.c.store == store, t.c.key == key)))
 
 
 def table_counts(conn: Connection) -> dict[str, int]:
