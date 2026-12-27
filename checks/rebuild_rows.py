@@ -1,10 +1,12 @@
-"""Measure `checks/rebuild-keeps-every-row.toml`: does an unreadable partition come back whole?
+"""Measure `checks/rebuild-keeps-every-row.toml` and `checks/cut-rebuild-says-short.toml`:
+does an unreadable partition come back whole, and is it said when it does not?
 
 Takes real partitions of the collector's lake that hold both scraped and imported rows,
 their copies in the bucket and the database's rows for them, and only reads all three. In a
 scratch folder it fills the local copy with zeros, as the power loss of 2026-11-12 did,
 runs this checkout's export over it, and counts the rows that did not come back: once
-beside the bucket's copy, once with no other copy.
+beside the bucket's copy, once with no other copy, and once with no other copy and a first
+export that runs out of time as soon as the damaged file is moved aside.
 
 Run with the installed `.venv`'s Python, since it needs the project's libraries.
 """
@@ -33,10 +35,10 @@ from social_scraper.archive.store import (
     ObjectStore,
     stores_for,
 )
-from social_scraper.archive.writer import PART_FILE, from_parquet
+from social_scraper.archive.writer import CORRUPT_SUFFIX, PART_FILE, from_parquet
 from social_scraper.config import Settings
 from social_scraper.db import schema
-from social_scraper.export import SOURCES, export_dataset
+from social_scraper.export import NO_DEADLINE, SOURCES, Deadline, export_dataset
 
 PLATFORM, DAY = "reddit", date(2026, 8, 4)
 SPECS = (datasets.POSTS, datasets.MENTIONS)
@@ -74,9 +76,16 @@ def keys_of(spec: DatasetSpec, data: bytes) -> set[tuple]:
     return {tuple(row.values()) for row in table.to_pylist()}
 
 
-def rebuild(part: Partition, work: Path, with_copy: bool) -> tuple[int, bool]:
-    """`(rows lost, the export said it failed)` once `part`'s local copy is zeroed and the
-    database's rows for it are exported."""
+def cut_once_aside(store: LocalStore, key: str, now: datetime) -> Deadline:
+    """An export's deadline that passes the moment the object at `key` is moved aside."""
+    aside = store.path(key + CORRUPT_SUFFIX)
+    return Deadline(now, lambda: now if aside.exists() else now - timedelta(hours=1))
+
+
+def rebuild(part: Partition, work: Path, with_copy: bool, cut: bool = False) -> tuple[int, int]:
+    """`(rows lost, exports that failed)` once `part`'s local copy is zeroed and the
+    database's rows for it are exported. With `cut`, by three exports, of which the first
+    runs out of time halfway through the rebuild."""
     broken, other = LocalStore(work / "lake"), LocalStore(work / "bucket")
     held = keys_of(part.spec, part.local)
     now = datetime.now(UTC)
@@ -92,10 +101,15 @@ def rebuild(part: Partition, work: Path, with_copy: bool) -> tuple[int, bool]:
     schema.create_all(engine)
     with engine.begin() as conn:
         conn.execute(insert(SOURCES[part.spec.name][0]), part.rows)
-    report = export_dataset(engine, stores, part.spec, now)
+    deadlines = [NO_DEADLINE]
+    if cut:
+        deadlines = [cut_once_aside(broken, part.key, now), NO_DEADLINE, NO_DEADLINE]
+    reports = [export_dataset(engine, stores, part.spec, now, deadline=d) for d in deadlines]
     engine.dispose()
+    if cut and not reports[0].deferred:
+        raise SystemExit(f"{part.key}: the first export was not cut short")
     lost = len(held - keys_of(part.spec, broken.get_bytes(part.key)))
-    return lost, report.error is not None
+    return lost, sum(report.error is not None for report in reports)
 
 
 def database_rows(engine: Engine, spec: DatasetSpec) -> list[dict[str, Any]]:
@@ -135,20 +149,25 @@ def main(argv: list[str] | None = None) -> int:
     settings.archive_root = args.install / settings.archive_root
     engine = create_engine(settings.database_url)
     stores = stores_for(settings)
-    held = lost = unsaid = 0
+    held = lost = unsaid = cut_lost = cut_unsaid = 0
     for spec in SPECS:
         part = read_partition(engine, stores, spec)
         rows = len(keys_of(spec, part.local))
         with tempfile.TemporaryDirectory(dir=args.work) as scratch:
             gone, _ = rebuild(part, Path(scratch) / "copy", with_copy=True)
             alone, said = rebuild(part, Path(scratch) / "alone", with_copy=False)
+            late, late_said = rebuild(part, Path(scratch) / "cut", with_copy=False, cut=True)
         print(f"{part.key}: held {rows}, the database has {len(part.rows)}; lost {gone} beside")
-        print(f"  the bucket's copy, {alone} with no copy (the export failed: {said})")
-        held, lost = held + rows, lost + gone
+        print(f"  the bucket's copy, {alone} with no copy (exports that failed: {said}),")
+        print(f"  {late} with no copy and the first of 3 exports cut (that failed: {late_said})")
+        held, lost, cut_lost = held + rows, lost + gone, cut_lost + late
         unsaid += alone > 0 and not said
+        cut_unsaid += late > 0 and late_said != 1
     print(f"rows_held = {held}")
     print(f"rows_lost = {lost}")
     print(f"short_unsaid = {unsaid}")
+    print(f"cut_rows_lost = {cut_lost}")
+    print(f"cut_not_said_once = {cut_unsaid}")
     return 0
 
 

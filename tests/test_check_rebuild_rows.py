@@ -71,7 +71,13 @@ def test_main_measures_the_partitions_and_leaves_the_lake_alone(
     lake = {p: p.read_bytes() for p in (install / "lake").rglob("*.parquet")}
     assert check.main(["--install", str(install), "--work", str(tmp_path)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[-3:] == ["rows_held = 4", "rows_lost = 0", "short_unsaid = 0"]
+    assert out[-5:] == [
+        "rows_held = 4",
+        "rows_lost = 0",
+        "short_unsaid = 0",
+        "cut_rows_lost = 2",
+        "cut_not_said_once = 0",
+    ]
     assert {p: p.read_bytes() for p in (install / "lake").rglob("*.parquet")} == lake
 
 
@@ -80,8 +86,18 @@ def test_a_rebuild_without_the_copys_rows_is_counted(check, install, tmp_path):
     store = LocalStore(install / "lake")
     part = check.read_partition(engine, [store], datasets.POSTS)
     engine.dispose()
-    assert check.rebuild(part, tmp_path / "with", with_copy=True) == (0, False)
-    assert check.rebuild(part, tmp_path / "without", with_copy=False) == (1, True)
+    assert check.rebuild(part, tmp_path / "with", with_copy=True) == (0, 0)
+    assert check.rebuild(part, tmp_path / "without", with_copy=False) == (1, 1)
+    assert check.rebuild(part, tmp_path / "cut", with_copy=False, cut=True) == (1, 1)
+
+
+def test_a_cut_that_never_came_is_an_error_not_a_pass(check, install, tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{(install / 'db.sqlite').as_posix()}")
+    part = check.read_partition(engine, [LocalStore(install / "lake")], datasets.POSTS)
+    engine.dispose()
+    monkeypatch.setattr(check, "cut_once_aside", lambda *a: check.NO_DEADLINE)
+    with pytest.raises(SystemExit, match="not cut short"):
+        check.rebuild(part, tmp_path, with_copy=False, cut=True)
 
 
 def test_a_bucket_that_is_off_is_replaced_by_the_local_copy(check, install, capsys):
@@ -102,6 +118,13 @@ def test_a_database_without_the_day_is_an_error_not_a_pass(check, engine, tmp_pa
         check.read_partition(engine, [LocalStore(tmp_path)], datasets.POSTS)
 
 
-def test_the_bounds_name_what_the_script_prints():
-    bounds = tomllib.loads(SCRIPT.with_name("rebuild-keeps-every-row.toml").read_text("utf-8"))
-    assert set(bounds["measure"]) == {"rows_held", "rows_lost", "short_unsaid"}
+@pytest.mark.parametrize(
+    ("name", "measures"),
+    [
+        ("rebuild-keeps-every-row", {"rows_held", "rows_lost", "short_unsaid"}),
+        ("cut-rebuild-says-short", {"rows_held", "cut_rows_lost", "cut_not_said_once"}),
+    ],
+)
+def test_the_bounds_name_what_the_script_prints(name, measures):
+    bounds = tomllib.loads(SCRIPT.with_name(f"{name}.toml").read_text("utf-8"))
+    assert set(bounds["measure"]) == measures

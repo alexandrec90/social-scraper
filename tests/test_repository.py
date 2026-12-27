@@ -17,11 +17,14 @@ from social_scraper.db.repository import (
     get_state,
     get_watermark,
     make_engine,
+    owe_rebuild,
+    owed_rebuilds,
     record_engagement,
     record_mentions,
     rows_since,
     set_state,
     set_watermark,
+    settle_rebuild,
     states_with_prefix,
     table_counts,
     trending_symbols,
@@ -310,6 +313,33 @@ def test_clear_watermarks_forgets_every_dataset(db):
         assert clear_watermarks(conn) == 2
     with db.connect() as conn:
         assert get_watermark(conn, "d") is None and get_watermark(conn, "e") is None
+
+
+def test_owed_rebuilds_are_listed_per_dataset_until_settled(db):
+    with db.begin() as conn:
+        owe_rebuild(conn, "d", "lake", "k2", 5, NOW)
+        owe_rebuild(conn, "d", "lake", "k1", 7, NOW)
+        owe_rebuild(conn, "d", "bucket", "k1", 7, NOW)
+        owe_rebuild(conn, "e", "lake", "k1", 9, NOW)
+    with db.begin() as conn:
+        assert owed_rebuilds(conn, "d") == [
+            ("bucket", "k1", 7),
+            ("lake", "k1", 7),
+            ("lake", "k2", 5),
+        ]
+        settle_rebuild(conn, "d", "lake", "k1")
+    with db.connect() as conn:
+        assert owed_rebuilds(conn, "d") == [("bucket", "k1", 7), ("lake", "k2", 5)]
+        assert owed_rebuilds(conn, "e") == [("lake", "k1", 9)]
+
+
+def test_a_rebuild_owed_twice_keeps_the_larger_count(db):
+    with db.begin() as conn:
+        owe_rebuild(conn, "d", "lake", "k", 7692, NOW)
+        owe_rebuild(conn, "d", "lake", "k", 10, NOW)
+        assert owed_rebuilds(conn, "d") == [("lake", "k", 7692)]
+        owe_rebuild(conn, "d", "lake", "k", 8000, NOW)
+        assert owed_rebuilds(conn, "d") == [("lake", "k", 8000)]
 
 
 def test_table_counts(db):

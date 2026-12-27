@@ -70,7 +70,7 @@ again.
 
 | What | Travels | Why |
 | --- | --- | --- |
-| The Postgres `db`: posts, mentions, engagement, symbols, `x_accounts`, `crawl_state` cursors, `request_log` budgets, `throttle_state`, `export_watermarks`, the sports and Polymarket tables | yes | it is the source of truth. Budgets and circuit breakers follow the accounts, not the machine |
+| The Postgres `db`: posts, mentions, engagement, symbols, `x_accounts`, `crawl_state` cursors, `request_log` budgets, `throttle_state`, `export_watermarks`, `export_rebuilds`, the sports and Polymarket tables | yes | it is the source of truth. Budgets and circuit breakers follow the accounts, not the machine |
 | `browser:<platform>:launch_timeouts` in `crawl_state` | cleared on import | a slow Chrome start measures the machine (`launch.py`), and this is a different machine |
 | `logs/scrape-run.json` | no; the receiver's own is moved to `logs/scrape-run.before-handoff.json` | see below |
 | `data/browser-profiles/` (about 3.2 GB) | no | Chrome encrypts its cookies with DPAPI, per Windows user, so they cannot decrypt on another PC |

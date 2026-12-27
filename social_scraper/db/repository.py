@@ -320,6 +320,42 @@ def clear_watermarks(conn: Connection) -> int:
     return conn.execute(schema.export_watermarks.delete()).rowcount
 
 
+def owe_rebuild(
+    conn: Connection, dataset: str, store: str, key: str, rows: int, now: datetime
+) -> None:
+    """Record that the lake partition at `key` is being rebuilt and held `rows` rows.
+
+    One already owed keeps the larger count: damaged again halfway through its rebuild,
+    its catalog holds only what that rebuild had written."""
+    t = schema.export_rebuilds
+    where = and_(t.c.dataset == dataset, t.c.store == store, t.c.key == key)
+    owed = conn.execute(select(t.c.rows).where(where)).scalar_one_or_none()
+    most = max(rows, owed or 0)
+    stmt = dialect_insert(conn, t).values(
+        dataset=dataset, store=store, key=key, rows=most, updated_at=now
+    )
+    conn.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["dataset", "store", "key"], set_={"rows": most, "updated_at": now}
+        )
+    )
+
+
+def owed_rebuilds(conn: Connection, dataset: str) -> list[tuple[str, str, int]]:
+    """`(store, key, rows)` of each partition of `dataset` still being rebuilt."""
+    t = schema.export_rebuilds
+    stmt = select(t.c.store, t.c.key, t.c.rows).where(t.c.dataset == dataset)
+    return [(r.store, r.key, r.rows) for r in conn.execute(stmt.order_by(t.c.store, t.c.key))]
+
+
+def settle_rebuild(conn: Connection, dataset: str, store: str, key: str) -> None:
+    """Forget what the partition at `key` was owed: its rebuild has been judged."""
+    t = schema.export_rebuilds
+    conn.execute(
+        t.delete().where(and_(t.c.dataset == dataset, t.c.store == store, t.c.key == key))
+    )
+
+
 def table_counts(conn: Connection) -> dict[str, int]:
     """Row counts per operational table, for `status`."""
     return {
