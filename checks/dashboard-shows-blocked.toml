@@ -22,6 +22,12 @@ case = "blocked"
 [measure.blocked]
 min = 1
 
-# Of those, the ones the dashboard's snapshot does not mark as blocked.
+# Of those, the ones whose row in the Platforms table, as a browser draws it, does not say
+# BLOCKED. The first checker failed this on 2026-12-22 for reading `/api/snapshot`, which
+# passes whatever the page shows.
 [measure.unflagged]
+max = 0
+
+# And the ones whose row does not say why, in the breaker's words.
+[measure.unexplained]
 max = 0

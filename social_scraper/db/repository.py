@@ -305,6 +305,12 @@ def set_watermark(conn: Connection, dataset: str, through: datetime, now: dateti
     )
 
 
+def clear_watermark(conn: Connection, dataset: str) -> None:
+    """Forget one dataset's watermark: `clear_watermarks`, for a partition to rebuild."""
+    t = schema.export_watermarks
+    conn.execute(t.delete().where(t.c.dataset == dataset))
+
+
 def clear_watermarks(conn: Connection) -> int:
     """Forget every dataset's watermark, so the next export re-sends every row.
 
