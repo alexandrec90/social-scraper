@@ -2,6 +2,7 @@ import io
 from datetime import UTC, datetime, timedelta
 
 import pyarrow.parquet as pq
+import pytest
 from botocore.exceptions import ClientError
 from conftest import LAKE_BUCKET, NOW, Clock, IsolatedSettings, bucket_keys
 from sqlalchemy import select
@@ -10,14 +11,21 @@ from social_scraper import export as export_mod
 from social_scraper.archive import datasets, manifest
 from social_scraper.archive import store as store_mod
 from social_scraper.archive.lock import TIMEOUT_S
-from social_scraper.archive.store import LocalStore, S3Store
-from social_scraper.archive.writer import from_parquet, to_parquet
+from social_scraper.archive.store import LakeUnavailable, LocalStore, S3Store
+from social_scraper.archive.writer import (
+    KEEP_EXISTING,
+    CorruptPartition,
+    from_parquet,
+    to_parquet,
+    write_partition,
+)
 from social_scraper.db import repository, schema
 from social_scraper.export import (
     NO_DEADLINE,
     DatasetExport,
     Deadline,
     ExportResult,
+    Rebuild,
     export_all,
     export_dataset,
     export_to_lake,
@@ -178,7 +186,7 @@ def test_unwritable_lake_degrades_and_keeps_the_watermark(engine, universe, tmp_
         assert conn.execute(select(schema.posts)).first() is not None
 
 
-# --- an unreadable partition: rebuilt from the database ---------------------------------
+# --- an unreadable partition: rebuilt from another store's copy and the database --------
 
 
 def zero(path):
@@ -241,6 +249,95 @@ def test_many_unreadable_partitions_take_one_rewind(engine, universe, tmp_path, 
     assert rewinds == [datasets.POSTS.name]
     assert len(report.repaired) == 2
     assert {r["external_id"] for r in read_all(tmp_path, datasets.POSTS)} == {"p1", "p2", "p3"}
+
+
+def seed_a_partition_with_an_imported_row(engine, universe, clock, stores):
+    """One partition holding "a", which the database has too, and "imported", which an
+    archive import wrote straight to the lake; and "b", a new row waiting for it."""
+    seed(engine, universe, clock, post("a", "calls"))
+    export_all(engine, stores, NOW)
+    with engine.connect() as conn:
+        (row,) = conn.execute(select(schema.posts)).all()
+    imported, _ = lake_rows(datasets.POSTS, [{**row._mapping, "external_id": "imported"}])
+    for store in stores:
+        part = datasets.POSTS.partition_of(imported[0])
+        write_partition(store, datasets.POSTS, part, imported, NOW, KEEP_EXISTING)
+    clock.now = NOW + timedelta(hours=1)
+    seed(engine, universe, clock, post("b", "puts"))
+
+
+def posts_report(result):
+    return next(d for d in result.datasets if d.dataset == datasets.POSTS.name)
+
+
+def test_a_rebuild_keeps_the_rows_only_an_import_wrote(engine, universe, tmp_path):
+    # 2026-12-27: rebuilt from the database alone, one Reddit day kept 10 of 7,692 rows.
+    stores = [LocalStore(tmp_path / "local"), LocalStore(tmp_path / "bucket")]
+    seed_a_partition_with_an_imported_row(engine, universe, Clock(), stores)
+    zero(post_parts(tmp_path / "local")[0])
+
+    result = export_all(engine, stores, NOW)
+
+    assert result.ok
+    assert len(posts_report(result).repaired) == 1
+    for name in ("local", "bucket"):
+        kept = {r["external_id"] for r in read_all(tmp_path / name, datasets.POSTS)}
+        assert kept == {"a", "imported", "b"}
+
+
+def test_a_partition_rebuilt_short_fails_the_dataset_once(engine, universe, tmp_path):
+    clock, stores = Clock(), [LocalStore(tmp_path)]
+    seed_a_partition_with_an_imported_row(engine, universe, clock, stores)
+    # Two rows were catalogued. Without "b" the database has one of them.
+    zero(post_parts(tmp_path)[0])
+    with engine.begin() as conn:
+        conn.execute(schema.posts.delete().where(schema.posts.c.external_id == "b"))
+        repository.clear_watermark(conn, datasets.POSTS.name)
+
+    result = export_all(engine, stores, NOW)
+
+    assert not result.ok
+    assert "holds 1 of 2 rows" in posts_report(result).error
+    assert len(posts_report(result).repaired) == 1
+    assert export_all(engine, stores, NOW).ok
+
+
+def test_a_bucket_that_is_down_leaves_the_unreadable_partition_in_place(engine, universe, tmp_path):
+    class Down(LocalStore):
+        def get_bytes(self, key):
+            raise LakeUnavailable("InternalError")
+
+    stores = [LocalStore(tmp_path / "local"), LocalStore(tmp_path / "bucket")]
+    seed_a_partition_with_an_imported_row(engine, universe, Clock(), stores)
+    (part,) = post_parts(tmp_path / "local")
+    zero(part)
+
+    assert export_all(engine, [stores[0], Down(tmp_path / "bucket")], NOW).lake_down
+    assert part.read_bytes().strip(b"\0") == b""
+
+    assert export_all(engine, stores, NOW).ok  # the next run, with the bucket back
+    assert len(read_all(tmp_path / "local", datasets.POSTS)) == 3
+
+
+def test_rebuild_passes_over_a_copy_that_is_damaged_too(engine, universe, tmp_path):
+    stores = [LocalStore(tmp_path / n) for n in ("local", "bucket", "third")]
+    seed_a_partition_with_an_imported_row(engine, universe, Clock(), stores)
+    (part,) = post_parts(tmp_path / "local")
+    key = part.relative_to(tmp_path / "local").as_posix()
+    for name in ("local", "bucket"):
+        zero(tmp_path / name / key)
+    report = DatasetExport(datasets.POSTS.name)
+    rebuild = Rebuild(engine, stores, datasets.POSTS, report)
+
+    rebuild.recover(CorruptPartition(stores[0].name, key, "zeros"))
+
+    assert stores[0].get_bytes(key) == stores[2].get_bytes(key)
+    assert report.repaired == [f"{stores[0].name}: {key}"]
+    assert rebuild.shortfall() is None
+    with engine.connect() as conn:
+        assert repository.get_watermark(conn, datasets.POSTS.name) is None
+    with pytest.raises(CorruptPartition):  # the same object again: no loop
+        rebuild.recover(CorruptPartition(stores[0].name, key, "zeros"))
 
 
 class StuckAside(LocalStore):

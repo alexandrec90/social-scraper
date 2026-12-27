@@ -20,6 +20,8 @@ from social_scraper.archive.writer import (
     PartitionResult,
     VerifyError,
     WriteOptions,
+    readable_copy,
+    replace_unreadable,
     from_parquet,
     merge,
     to_parquet,
@@ -175,22 +177,54 @@ def test_concurrent_writers_never_drop_each_others_catalog_entries(tmp_path, mon
     assert not list(tmp_path.rglob("*.lock"))
 
 
-def test_an_unreadable_stored_partition_is_moved_aside_and_named(tmp_path):
-    # What a power loss left of four partitions on 2026-11-12: the full length, in zeros.
-    part = tmp_path / "demo/dt=x" / PART_FILE
-    part.parent.mkdir(parents=True)
-    part.write_bytes(b"\0" * 64)
-    with pytest.raises(CorruptPartition, match="unreadable") as caught:
-        write_partition(LocalStore(tmp_path), SPEC, "demo/dt=x", rows(("a", 1)), NOW)
-    assert caught.value.key == f"demo/dt=x/{PART_FILE}"
-    assert caught.value.store == str(tmp_path)
-    assert caught.value.aside == f"demo/dt=x/{PART_FILE}{CORRUPT_SUFFIX}"
-    assert not part.exists()
-    assert (tmp_path / caught.value.aside).read_bytes() == b"\0" * 64
-    # Nothing was catalogued, and the next write starts the partition afresh.
-    assert manifest.load(LocalStore(tmp_path), SPEC.name) is None
-    write_partition(LocalStore(tmp_path), SPEC, "demo/dt=x", rows(("a", 1)), NOW)
-    assert pq.read_table(part).num_rows == 1
+KEY = f"demo/dt=x/{PART_FILE}"
+ZEROS = b"\0" * 64  # what a power loss left of four partitions on 2026-11-12
+
+
+def test_an_unreadable_stored_partition_is_named_and_left_in_place(tmp_path):
+    store = LocalStore(tmp_path)
+    store.put_bytes(KEY, ZEROS)
+    # Twice: a caller that cannot rebuild it, run again, must not start it afresh.
+    for _ in range(2):
+        with pytest.raises(CorruptPartition, match="unreadable") as caught:
+            write_partition(store, SPEC, "demo/dt=x", rows(("a", 1)), NOW)
+    assert (caught.value.store, caught.value.key) == (str(tmp_path), KEY)
+    assert store.get_bytes(KEY) == ZEROS
+    assert manifest.load(store, SPEC.name) is None
+
+
+def test_replace_unreadable_moves_the_object_aside_and_puts_the_copy_there(tmp_path):
+    store = LocalStore(tmp_path)
+    copy = to_parquet(pa.Table.from_pylist(rows(("a", 1)), schema=SPEC.schema))
+    store.put_bytes(KEY, ZEROS)
+    replace_unreadable(store, KEY, copy)
+    assert store.get_bytes(KEY + CORRUPT_SUFFIX) == ZEROS
+    assert store.get_bytes(KEY) == copy
+    # With no copy, the next write starts the partition afresh.
+    replace_unreadable(store, KEY, None)
+    with pytest.raises(KeyError):
+        store.get_bytes(KEY)
+    write_partition(store, SPEC, "demo/dt=x", rows(("b", 2)), NOW)
+    assert from_parquet(store.get_bytes(KEY)).num_rows == 1
+
+
+def test_a_store_that_cannot_take_the_copy_keeps_the_unreadable_object(tmp_path):
+    class Full(LocalStore):
+        def put_bytes(self, key, data):
+            raise OSError("no space left on device")
+
+    LocalStore(tmp_path).put_bytes(KEY, ZEROS)
+    with pytest.raises(OSError, match="no space"):
+        replace_unreadable(Full(tmp_path), KEY, b"copy")
+    assert LocalStore(tmp_path).get_bytes(KEY) == ZEROS
+
+
+def test_readable_copy_skips_a_store_without_one_or_with_a_damaged_one(tmp_path):
+    empty, damaged, good = (LocalStore(tmp_path / n) for n in ("empty", "damaged", "good"))
+    damaged.put_bytes(KEY, ZEROS)
+    write_partition(good, SPEC, "demo/dt=x", rows(("a", 1)), NOW)
+    assert readable_copy([empty, damaged, good], KEY) == good.get_bytes(KEY)
+    assert readable_copy([empty, damaged], KEY) is None
 
 
 def test_a_corrupt_partition_is_a_verify_error_to_a_caller_that_cannot_rebuild_it():

@@ -25,9 +25,11 @@ so a lake that is down costs lag, not data. Only an outage that outlasts
 `runner.LAKE_DOWN_FAILS_AFTER` fails the scrape (`runner.judge_lake`).
 
 A stored partition that is not Parquet (`writer.CorruptPartition`) is moved aside and
-rebuilt from the database: the dataset's watermark is rewound once and every row
-re-sent (`_rebuild`). Until 2026-11-12 it failed the dataset on every run, with nothing
-that would ever repair it.
+rebuilt (`Rebuild`): from another store's copy of it, then from the database, whose every
+row is sent again. Neither is enough alone. An archive import writes straight to the lake
+(`backfill.py`), so the database lacks its rows: on 2026-12-27 that was 7,682 of the
+7,692 in one Reddit day. A partition that comes back with fewer rows than the catalog
+recorded fails the dataset, once.
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ import pyarrow as pa
 from sqlalchemy import Table, select
 from sqlalchemy.engine import Connection, Engine
 
-from social_scraper.archive import datasets
+from social_scraper.archive import datasets, manifest
 from social_scraper.archive.lock import TIMEOUT_S, LockTimeout
 from social_scraper.archive.manifest import DatasetSpec, ManifestError
 from social_scraper.archive.store import LakeUnavailable, ObjectStore, StoreError, stores_for
@@ -51,6 +53,8 @@ from social_scraper.archive.writer import (
     CorruptPartition,
     VerifyError,
     WriteOptions,
+    readable_copy,
+    replace_unreadable,
     write_partition,
 )
 from social_scraper.config import Settings
@@ -90,7 +94,7 @@ class DatasetExport:
     # Why the rest of this dataset waits for the next run: the export ran out of time.
     deferred: str | None = None
     # "<store>: <key>" of each stored partition found unreadable, moved aside and rebuilt
-    # from the database (`_rebuild`). A notice, not an error: no row was lost.
+    # (`Rebuild`). A notice: rows that did not come back are an `error`.
     repaired: list[str] = field(default_factory=list)
 
 
@@ -184,7 +188,7 @@ def export_dataset(
     """Export `spec`'s rows past its watermark. Past `deadline`, the rest is `deferred`."""
     table, ts_column = SOURCES[spec.name]
     report = DatasetExport(spec.name)
-    rewound = False
+    rebuild = Rebuild(engine, stores, spec, report)
     while True:
         with engine.connect() as conn:
             rows = fetch_batch(
@@ -199,10 +203,10 @@ def export_dataset(
         try:
             report.deferred = _write_groups(stores, spec, groups, now, deadline)
         except CorruptPartition as exc:
-            rewound = _rebuild(engine, spec, report, exc, rewound)
+            rebuild.recover(exc)
             continue  # this batch again, or the first one after the rewind
         if report.deferred:
-            return report  # the watermark stays: the next run exports these rows again
+            break  # the watermark stays: the next run exports these rows again
         with engine.begin() as conn:
             repository.set_watermark(conn, spec.name, as_utc(rows[-1][ts_column]), now)
         report.rows += len(out)
@@ -210,30 +214,73 @@ def export_dataset(
         report.dropped_secrets += dropped
         # No "short page means done" shortcut: `fetch_batch` returns a short page when
         # it holds back a split timestamp, and stopping there would strand those rows.
+    report.error = rebuild.shortfall()
     return report
 
 
-def _rebuild(
-    engine: Engine, spec: DatasetSpec, report: DatasetExport, exc: CorruptPartition, rewound: bool
-) -> bool:
-    """A stored partition was unreadable and is moved aside (`CorruptPartition`): re-send
-    every row of the dataset, so the merge rebuilds it from the operational database,
-    which prunes none of them. Returns that the watermark is now rewound.
+@dataclass
+class Rebuild:
+    """Brings back the partitions one dataset's export finds unreadable."""
 
-    One rewind a run is enough. The pass after it sends every row, and a partition found
-    unreadable during it has taken none of them yet -- writing one would have read it --
-    so retrying that batch rebuilds it. The same object twice means moving it aside did
-    not take, and fails the dataset rather than looping.
-    """
-    where = f"{exc.store}: {exc.key}"
-    if where in report.repaired:
-        raise exc
-    report.repaired.append(where)
-    log.warning("export of %s: %s -- rebuilding it from the database", spec.name, exc)
-    if not rewound:
-        with engine.begin() as conn:
-            repository.clear_watermark(conn, spec.name)
-    return True
+    engine: Engine
+    stores: Sequence[ObjectStore]
+    spec: DatasetSpec
+    report: DatasetExport
+    # The rows the catalog recorded for each one, read before the rebuild rewrites it.
+    recorded: list[tuple[ObjectStore, str, int]] = field(default_factory=list)
+
+    def recover(self, exc: CorruptPartition) -> None:
+        """Put another store's copy in the unreadable object's place, and rewind the
+        watermark so every row of the database is merged over it.
+
+        The copy brings the rows an import wrote, which the database never had; the
+        database brings whatever the copy missed. Everything that can fail comes before
+        the object is moved, so a bucket that is down leaves it for the next run to meet.
+
+        One rewind a run is enough. The pass after it sends every row, and a partition
+        found unreadable during it has taken none of them yet -- writing one would have
+        read it. The same object twice means replacing it did not take, and fails the
+        dataset rather than looping.
+        """
+        where = f"{exc.store}: {exc.key}"
+        if where in self.report.repaired:
+            raise exc
+        store = next(s for s in self.stores if s.name == exc.store)
+        rows = self._catalogued(store, exc.key)
+        copy = readable_copy((s for s in self.stores if s is not store), exc.key)
+        if not self.report.repaired:
+            with self.engine.begin() as conn:
+                repository.clear_watermark(conn, self.spec.name)
+        replace_unreadable(store, exc.key, copy)
+        self.report.repaired.append(where)
+        self.recorded.append((store, exc.key, rows))
+        source = "the database alone" if copy is None else "another store's copy and the database"
+        log.warning(
+            "export of %s: %s; the catalog recorded %d rows -- moved aside, rebuilding it from %s",
+            self.spec.name,
+            exc,
+            rows,
+            source,
+        )
+
+    def shortfall(self) -> str | None:
+        """The rebuilt partitions that hold fewer rows than the catalog recorded, or None."""
+        short = [
+            f"{store.name}: {key} holds {held} of {rows} rows"
+            for store, key, rows in self.recorded
+            if (held := self._catalogued(store, key)) < rows
+        ]
+        if not short:
+            return None
+        return (
+            "rebuilt short, with no other copy of the missing rows"
+            f" (an archive import's are not in the database; run it again): {', '.join(short)}"
+        )
+
+    def _catalogued(self, store: ObjectStore, key: str) -> int:
+        """The rows `store`'s catalog records for the partition at `key`; 0 if none."""
+        partitions = (manifest.load(store, self.spec.name) or {}).get("partitions") or {}
+        return int((partitions.get(key) or {}).get("rows", 0))
 
 
 def _write_groups(
