@@ -20,6 +20,7 @@ Steps 1-4 hold the partition's lock and the catalog update holds the catalog's
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -46,18 +47,16 @@ class VerifyError(RuntimeError):
 class CorruptPartition(VerifyError):
     """The partition already stored is not Parquet, so nothing can be merged into it.
 
-    By the time this is raised the object has been moved aside to `aside`, so the next
-    write starts the partition afresh. Its rows are not lost -- the operational database
-    keeps every row (`.claude/rules/data-lake.md`: bronze, not source of truth) -- but
-    only a caller that re-sends them all rebuilds it: `export.export_dataset` rewinds the
-    dataset's watermark. A caller that does not is failed like any `VerifyError`.
+    The object is left where it is: once it is gone, the next write starts the partition
+    afresh and nothing says rows are missing. `replace_unreadable` moves it aside, for a
+    caller that brings the rows back (`export.Rebuild`). Any other caller, a backfill
+    say, is failed like by any `VerifyError`.
     """
 
-    def __init__(self, store: str, key: str, aside: str, why: str) -> None:
-        super().__init__(f"{store}: {key}: unreadable ({why}); moved aside to {aside}")
+    def __init__(self, store: str, key: str, why: str) -> None:
+        super().__init__(f"{store}: {key}: unreadable ({why})")
         self.store = store
         self.key = key
-        self.aside = aside
 
 
 @dataclass(frozen=True)
@@ -129,15 +128,36 @@ def _read_existing(store: ObjectStore, key: str, schema: pa.Schema) -> pa.Table 
     try:
         table = from_parquet(data)
     except pa.ArrowInvalid as exc:
-        # The caller holds this partition's lock, so moving it is safe from other writers.
-        aside = key + CORRUPT_SUFFIX
-        store.promote(key, aside)
-        raise CorruptPartition(store.name, key, aside, str(exc)) from exc
+        raise CorruptPartition(store.name, key, str(exc)) from exc
     # Columns added to the spec since the file was written arrive as nulls.
     for field in schema:
         if field.name not in table.column_names:
             table = table.append_column(field, pa.nulls(table.num_rows, type=field.type))
     return table.select(schema.names).cast(schema)
+
+
+def readable_copy(stores: Iterable[ObjectStore], key: str) -> bytes | None:
+    """The partition at `key` from the first of `stores` that has it as Parquet, or None."""
+    for store in stores:
+        try:
+            data = store.get_bytes(key)
+            from_parquet(data)
+        except (KeyError, pa.ArrowInvalid):
+            continue
+        return data
+    return None
+
+
+def replace_unreadable(store: ObjectStore, key: str, copy: bytes | None) -> None:
+    """Move the unreadable object at `key` aside and put `copy`, if there is one, in its
+    place. The copy is staged first, so a store that cannot take it still has the
+    unreadable object, and the next write meets it again."""
+    with file_lock(store.lock_path(key)):
+        if copy is not None:
+            store.put_bytes(key + STAGED_SUFFIX, copy)
+        store.promote(key, key + CORRUPT_SUFFIX)
+        if copy is not None:
+            store.promote(key + STAGED_SUFFIX, key)
 
 
 def write_partition(

@@ -1,0 +1,29 @@
+request = """
+Rebuild an unreadable partition (#252): a stored partition that is not Parquet is rebuilt
+by the next export that meets it, with every row it held.
+"""
+symptom = """
+QA on 2026-12-27, on a scratch copy of the collector's real lake and database: the reddit
+posts partition of 2026-08-04 was filled with zeros, as the power loss of 2026-11-12 left
+four, and `social-scraper export` rebuilt it with 10 of its 7,692 rows, recorded 10 in the
+catalog, and exited 0. The other rows came from an archive import, which writes to the lake
+and never to the database. 38 posts and 38 mentions partitions hold such rows.
+"""
+asked = "2026-12-27"
+# The collector PC: the lake, its bucket settings and the database are the real ones.
+on = "DESKTOP-B9FC8VP"
+# The installed interpreter has the libraries; the code measured is the checkout's.
+run = ['"{home}\vs-code\social-scraper\.venv\Scripts\python.exe" "{checkout}\checks\rebuild_rows.py" --install "{home}\vs-code\social-scraper" --work "{work}"']
+
+# The rows the damaged partitions held: 0 would mean nothing real was measured.
+[measure.rows_held]
+min = 10000
+
+# Of those, the ones missing once the export has rebuilt them beside the bucket's copy.
+[measure.rows_lost]
+max = 0
+
+# With no copy anywhere, rows only an import wrote cannot come back: partitions rebuilt
+# short by an export that did not fail.
+[measure.short_unsaid]
+max = 0
