@@ -1,0 +1,28 @@
+request = """
+The rows a rebuild is owed are kept in `export_rebuilds`, a new table an upgraded install
+adds by itself (#260): `social-scraper export` goes on working on the database the previous
+release left.
+"""
+symptom = """
+QA on 2026-12-27, on a scratch copy of the collector's real lake and database as the
+previous release left it: `social-scraper export` exited 1 with `UndefinedTable: relation
+"export_rebuilds" does not exist` and reported no dataset, 2 of 2 runs. The previous release
+exported the same data and exited 0. Only a `scrape` or an `init-db` added the table.
+"""
+asked = "2026-12-27"
+# The collector PC: the posts are its database's.
+on = "DESKTOP-B9FC8VP"
+# The installed interpreter has the libraries; the code measured is the checkout's.
+run = ['"{home}\vs-code\social-scraper\.venv\Scripts\python.exe" "{checkout}\checks\export_after_upgrade.py" --install "{home}\vs-code\social-scraper" --work "{work}"']
+
+# The real posts there were to export: 0 would mean nothing real was measured.
+[measure.posts_held]
+min = 1
+
+# Of those, the ones the export did not report as sent.
+[measure.posts_not_exported]
+max = 0
+
+# The exit code of `social-scraper export`.
+[measure.export_exit]
+max = 0

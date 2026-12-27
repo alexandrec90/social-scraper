@@ -302,6 +302,8 @@ def cmd_run(settings: Settings, engine: Engine, args: argparse.Namespace) -> int
 
 
 def cmd_export(settings: Settings, engine: Engine, args: argparse.Namespace) -> int:
+    # An upgraded database may not have a newer table the export reads (`export_rebuilds`).
+    schema.create_all(engine)
     if args.full:
         with engine.begin() as conn:
             repository.clear_watermarks(conn)
