@@ -187,6 +187,19 @@ export_watermarks = Table(
     Column("updated_at", TS, nullable=False),
 )
 
+# The rows each lake partition being rebuilt is owed (`export.Rebuild`). A row lives from
+# the moment the unreadable object is moved aside until an export has sent everything and
+# judged it, however many runs that takes.
+export_rebuilds = Table(
+    "export_rebuilds",
+    metadata,
+    Column("dataset", String(64), primary_key=True),
+    Column("store", Text, primary_key=True),
+    Column("key", Text, primary_key=True),
+    Column("rows", Integer, nullable=False),
+    Column("updated_at", TS, nullable=False),
+)
+
 # --- the sports domain (`social_scraper/sports/`) ----------------------------------------
 # Its own tables rather than a `domain` column on the stock ones: `create_all` adds a
 # table but never alters one, and the two domains share no subject to join on. Shapes

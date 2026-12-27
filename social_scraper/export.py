@@ -29,7 +29,10 @@ rebuilt (`Rebuild`): from another store's copy of it, then from the database, wh
 row is sent again. Neither is enough alone. An archive import writes straight to the lake
 (`backfill.py`), so the database lacks its rows: on 2026-12-27 that was 7,682 of the
 7,692 in one Reddit day. A partition that comes back with fewer rows than the catalog
-recorded fails the dataset, once.
+recorded fails the dataset, once. Sending every row takes longer than one scheduled run
+gets, so the count it is owed is kept in the database (`export_rebuilds`) until the run
+that has sent the last row judges it. Kept in memory, it was lost with the run that was
+cut off, and the next one reported 10 of 7,692 rows as a success (2026-12-27).
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ from social_scraper.archive.writer import (
     CorruptPartition,
     VerifyError,
     WriteOptions,
+    from_parquet,
     readable_copy,
     replace_unreadable,
     write_partition,
@@ -188,7 +192,7 @@ def export_dataset(
     """Export `spec`'s rows past its watermark. Past `deadline`, the rest is `deferred`."""
     table, ts_column = SOURCES[spec.name]
     report = DatasetExport(spec.name)
-    rebuild = Rebuild(engine, stores, spec, report)
+    rebuild = Rebuild(engine, stores, spec, report, now)
     while True:
         with engine.connect() as conn:
             rows = fetch_batch(
@@ -214,7 +218,8 @@ def export_dataset(
         report.dropped_secrets += dropped
         # No "short page means done" shortcut: `fetch_batch` returns a short page when
         # it holds back a split timestamp, and stopping there would strand those rows.
-    report.error = rebuild.shortfall()
+    if not report.deferred:  # else the rows that are missing may be the ones still to send
+        report.error = rebuild.shortfall()
     return report
 
 
@@ -226,8 +231,7 @@ class Rebuild:
     stores: Sequence[ObjectStore]
     spec: DatasetSpec
     report: DatasetExport
-    # The rows the catalog recorded for each one, read before the rebuild rewrites it.
-    recorded: list[tuple[ObjectStore, str, int]] = field(default_factory=list)
+    now: datetime
 
     def recover(self, exc: CorruptPartition) -> None:
         """Put another store's copy in the unreadable object's place, and rewind the
@@ -236,6 +240,8 @@ class Rebuild:
         The copy brings the rows an import wrote, which the database never had; the
         database brings whatever the copy missed. Everything that can fail comes before
         the object is moved, so a bucket that is down leaves it for the next run to meet.
+        So does writing down the rows it is owed: once it is moved, nothing else tells
+        the run that finishes the rebuild that there was one.
 
         One rewind a run is enough. The pass after it sends every row, and a partition
         found unreadable during it has taken none of them yet -- writing one would have
@@ -248,12 +254,12 @@ class Rebuild:
         store = next(s for s in self.stores if s.name == exc.store)
         rows = self._catalogued(store, exc.key)
         copy = readable_copy((s for s in self.stores if s is not store), exc.key)
-        if not self.report.repaired:
-            with self.engine.begin() as conn:
+        with self.engine.begin() as conn:
+            repository.owe_rebuild(conn, self.spec.name, store.name, exc.key, rows, self.now)
+            if not self.report.repaired:
                 repository.clear_watermark(conn, self.spec.name)
         replace_unreadable(store, exc.key, copy)
         self.report.repaired.append(where)
-        self.recorded.append((store, exc.key, rows))
         source = "the database alone" if copy is None else "another store's copy and the database"
         log.warning(
             "export of %s: %s; the catalog recorded %d rows -- moved aside, rebuilding it from %s",
@@ -264,23 +270,52 @@ class Rebuild:
         )
 
     def shortfall(self) -> str | None:
-        """The rebuilt partitions that hold fewer rows than the catalog recorded, or None."""
-        short = [
-            f"{store.name}: {key} holds {held} of {rows} rows"
-            for store, key, rows in self.recorded
-            if (held := self._catalogued(store, key)) < rows
+        """The rebuilt partitions that hold fewer rows than the catalog recorded, or None.
+
+        Asked once every row has been sent, about each rebuild since the last time, this
+        run's or one an earlier run was cut off in. Each is judged once: what is owed is
+        forgotten with the answer. A store no longer configured cannot be asked, so its
+        partitions stay owed.
+        """
+        by_name = {s.name: s for s in self.stores}
+        with self.engine.connect() as conn:
+            owed = repository.owed_rebuilds(conn, self.spec.name)
+        judged = [
+            (name, key, rows, _rows_held(by_name[name], key))
+            for name, key, rows in owed
+            if name in by_name
         ]
-        if not short:
+        if not judged:
             return None
-        return (
-            "rebuilt short, with no other copy of the missing rows"
-            f" (an archive import's are not in the database; run it again): {', '.join(short)}"
-        )
+        short = [
+            f"{name}: {key} holds {held} of {rows} rows"
+            for name, key, rows, held in judged
+            if held < rows
+        ]
+        error = None
+        if short:
+            error = (
+                "rebuilt short, with no other copy of the missing rows"
+                f" (an archive import's are not in the database; run it again): {', '.join(short)}"
+            )
+            # Before it is forgotten: a run killed here has still said it.
+            log.warning("export of %s: %s", self.spec.name, error)
+        with self.engine.begin() as conn:
+            for name, key, _, _ in judged:
+                repository.settle_rebuild(conn, self.spec.name, name, key)
+        return error
 
     def _catalogued(self, store: ObjectStore, key: str) -> int:
         """The rows `store`'s catalog records for the partition at `key`; 0 if none."""
         partitions = (manifest.load(store, self.spec.name) or {}).get("partitions") or {}
         return int((partitions.get(key) or {}).get("rows", 0))
+
+
+def _rows_held(store: ObjectStore, key: str) -> int:
+    """The rows in the object at `key` itself; 0 if it is missing or unreadable. Not the
+    catalog's count, which is still the old one for a partition nothing rewrote."""
+    data = readable_copy([store], key)
+    return 0 if data is None else from_parquet(data).num_rows
 
 
 def _write_groups(

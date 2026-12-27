@@ -302,6 +302,103 @@ def test_a_partition_rebuilt_short_fails_the_dataset_once(engine, universe, tmp_
     assert export_all(engine, stores, NOW).ok
 
 
+def seed_a_short_rebuild(engine, universe, store):
+    """A zeroed partition whose catalog says 2 rows, of which the database has one and
+    nothing has the other. Returns its path."""
+    seed_a_partition_with_an_imported_row(engine, universe, Clock(), [store])
+    with engine.begin() as conn:
+        conn.execute(schema.posts.delete().where(schema.posts.c.external_id == "b"))
+        repository.clear_watermark(conn, datasets.POSTS.name)
+    (part,) = post_parts(store.root)
+    zero(part)
+    return part
+
+
+def cut_once_aside(part):
+    """A deadline that passes the moment `part` is moved aside."""
+    aside = part.with_name(part.name + ".corrupt")
+    return Deadline(NOW, lambda: NOW if aside.exists() else NOW - timedelta(hours=1))
+
+
+def test_a_short_rebuild_the_deadline_cut_is_failed_by_the_run_that_finishes_it(
+    engine, universe, tmp_path
+):
+    # 2026-12-27: the run after the cut rebuilt 10 of 7,692 rows and exited 0.
+    store = LocalStore(tmp_path)
+    part = seed_a_short_rebuild(engine, universe, store)
+
+    cut = export_dataset(engine, [store], datasets.POSTS, NOW, deadline=cut_once_aside(part))
+    assert cut.deferred and cut.repaired and cut.error is None
+    assert not part.exists()
+
+    after = [posts_report(export_all(engine, [store], NOW)) for _ in range(2)]
+
+    assert "holds 1 of 2 rows" in after[0].error
+    assert after[1].error is None, "said once"
+
+
+def test_a_short_rebuild_a_failed_write_cut_is_failed_by_the_run_that_finishes_it(
+    engine, universe, tmp_path
+):
+    class FullOnceAside(LocalStore):
+        def put_bytes(self, key, data):
+            if part.with_name(part.name + ".corrupt").exists():
+                raise OSError("disk full")
+            super().put_bytes(key, data)
+
+    part = seed_a_short_rebuild(engine, universe, LocalStore(tmp_path))
+    assert "disk full" in posts_report(export_all(engine, [FullOnceAside(tmp_path)], NOW)).error
+
+    after = posts_report(export_all(engine, [LocalStore(tmp_path)], NOW))
+    assert "holds 1 of 2 rows" in after.error
+
+
+def test_a_partition_damaged_again_during_its_rebuild_still_owes_the_first_count(
+    engine, universe, tmp_path
+):
+    store = LocalStore(tmp_path)
+    part = seed_a_short_rebuild(engine, universe, store)
+    key = part.relative_to(tmp_path).as_posix()
+    # The rebuild wrote the one row the database has, was cut, and power went again.
+    report = DatasetExport(datasets.POSTS.name)
+    rebuild = Rebuild(engine, [store], datasets.POSTS, report, NOW)
+    rebuild.recover(CorruptPartition(store.name, key, "zeros"))
+    with engine.connect() as conn:
+        row = repository.rows_since(conn, schema.posts, "updated_at", None, 1)[0]
+    lake, _ = lake_rows(datasets.POSTS, [row])
+    write_partition(store, datasets.POSTS, datasets.POSTS.partition_of(lake[0]), lake, NOW)
+    zero(part)
+
+    assert "holds 1 of 2 rows" in posts_report(export_all(engine, [store], NOW)).error
+
+
+def test_a_partition_never_rewritten_after_the_move_holds_nothing(engine, universe, tmp_path):
+    """The catalog still says 2 rows, but the database's were pruned before the rebuild
+    could send them: the object is what counts."""
+    store = LocalStore(tmp_path)
+    part = seed_a_short_rebuild(engine, universe, store)
+    export_dataset(engine, [store], datasets.POSTS, NOW, deadline=cut_once_aside(part))
+    with engine.begin() as conn:
+        conn.execute(schema.posts.delete())
+
+    assert "holds 0 of 2 rows" in posts_report(export_all(engine, [store], NOW)).error
+
+
+def test_rows_an_import_brings_back_before_the_rebuild_ends_are_not_missed(
+    engine, universe, tmp_path
+):
+    store = LocalStore(tmp_path)
+    part = seed_a_short_rebuild(engine, universe, store)
+    export_dataset(engine, [store], datasets.POSTS, NOW, deadline=cut_once_aside(part))
+    with engine.connect() as conn:
+        row = repository.rows_since(conn, schema.posts, "updated_at", None, 1)[0]
+    lake, _ = lake_rows(datasets.POSTS, [{**row, "external_id": "imported"}])
+    where = datasets.POSTS.partition_of(lake[0])
+    write_partition(store, datasets.POSTS, where, lake, NOW, KEEP_EXISTING)
+
+    assert posts_report(export_all(engine, [store], NOW)).error is None
+
+
 def test_a_bucket_that_is_down_leaves_the_unreadable_partition_in_place(engine, universe, tmp_path):
     class Down(LocalStore):
         def get_bytes(self, key):
@@ -327,7 +424,7 @@ def test_rebuild_passes_over_a_copy_that_is_damaged_too(engine, universe, tmp_pa
     for name in ("local", "bucket"):
         zero(tmp_path / name / key)
     report = DatasetExport(datasets.POSTS.name)
-    rebuild = Rebuild(engine, stores, datasets.POSTS, report)
+    rebuild = Rebuild(engine, stores, datasets.POSTS, report, NOW)
 
     rebuild.recover(CorruptPartition(stores[0].name, key, "zeros"))
 

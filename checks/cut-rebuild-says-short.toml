@@ -1,0 +1,30 @@
+request = """
+Rebuild an unreadable partition with its imported rows (#253): a partition that comes back
+with fewer rows than the catalog recorded fails the dataset once, naming the partition and
+"holds N of M rows".
+"""
+symptom = """
+QA on 2026-12-27, on a scratch copy of the collector's real lake and database, with no other
+copy of the reddit posts partition of 2026-08-04: a scheduled `scrape` moved the damaged file
+aside and ran out of export time before rewriting it. The next `scrape` rebuilt it with 10
+of its 7,692 rows, recorded 10 in the catalog, and exited 0 with no error. 4 of 4 runs did.
+A rebuild of the whole lake takes over an hour and an export gets 27 minutes, so a rebuild
+that is cut off is the usual one.
+"""
+asked = "2026-12-27"
+# The collector PC: the lake, its bucket settings and the database are the real ones.
+on = "DESKTOP-B9FC8VP"
+# The installed interpreter has the libraries; the code measured is the checkout's.
+run = ['"{home}\vs-code\social-scraper\.venv\Scripts\python.exe" "{checkout}\checks\rebuild_rows.py" --install "{home}\vs-code\social-scraper" --work "{work}"']
+
+# The rows the damaged partitions held: 0 would mean nothing real was measured.
+[measure.rows_held]
+min = 10000
+
+# Rows the cut rebuilds could not bring back: 0 would mean no loss was there to report.
+[measure.cut_rows_lost]
+min = 1
+
+# Partitions rebuilt short across a cut whose loss was not reported by exactly one export.
+[measure.cut_not_said_once]
+max = 0
