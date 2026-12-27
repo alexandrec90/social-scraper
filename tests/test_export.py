@@ -178,6 +178,105 @@ def test_unwritable_lake_degrades_and_keeps_the_watermark(engine, universe, tmp_
         assert conn.execute(select(schema.posts)).first() is not None
 
 
+# --- an unreadable partition: rebuilt from the database ---------------------------------
+
+
+def zero(path):
+    """What a power loss left of a partition on 2026-11-12: its length, in zeros."""
+    path.write_bytes(b"\0" * path.stat().st_size)
+
+
+def post_parts(root):
+    return sorted((root / datasets.PREFIX / "posts").rglob("part.parquet"))
+
+
+def test_an_unreadable_partition_is_moved_aside_and_rebuilt_from_the_database(
+    engine, universe, tmp_path
+):
+    clock = Clock()
+    seed(engine, universe, clock, post("a", "calls"))
+    export_dataset(engine, [LocalStore(tmp_path)], datasets.POSTS, NOW)
+    (part,) = post_parts(tmp_path)
+    zero(part)
+    # "a" is behind the watermark: only a rewind sends it again.
+    clock.now = NOW + timedelta(hours=1)
+    seed(engine, universe, clock, post("b", "puts"))
+
+    result = export_all(engine, [LocalStore(tmp_path)], NOW)
+
+    assert result.ok
+    report = next(d for d in result.datasets if d.dataset == datasets.POSTS.name)
+    key = part.relative_to(tmp_path).as_posix()
+    assert report.repaired == [f"{tmp_path}: {key}"]
+    assert {r["external_id"] for r in read_all(tmp_path, datasets.POSTS)} == {"a", "b"}
+    assert part.with_name(part.name + ".corrupt").read_bytes().strip(b"\0") == b""
+    with engine.connect() as conn:
+        assert repository.get_watermark(conn, datasets.POSTS.name) == NOW + timedelta(hours=1)
+    # The rebuilt partition is the one the catalog describes.
+    entry = manifest.load(LocalStore(tmp_path), datasets.POSTS.name)["partitions"][key]
+    assert entry["rows"] == 2
+
+
+def test_many_unreadable_partitions_take_one_rewind(engine, universe, tmp_path, monkeypatch):
+    clock = Clock()
+    for d in (1, 2):  # one batch each, so the second is found after the rewind
+        clock.now = NOW + timedelta(minutes=d)
+        seed(engine, universe, clock, post(f"p{d}", "x", NOW - timedelta(days=d)))
+    export_dataset(engine, [LocalStore(tmp_path)], datasets.POSTS, NOW)
+    parts = post_parts(tmp_path)
+    assert len(parts) == 2
+    for part in parts:
+        zero(part)
+    clock.now = NOW + timedelta(hours=1)
+    # Lands in p1's partition; the rewind is what reaches p2's, which no new row touches.
+    seed(engine, universe, clock, post("p3", "x", NOW - timedelta(days=1)))
+    rewinds = []
+    real = repository.clear_watermark
+    monkeypatch.setattr(
+        repository, "clear_watermark", lambda conn, d: (rewinds.append(d), real(conn, d))
+    )
+
+    report = export_dataset(engine, [LocalStore(tmp_path)], datasets.POSTS, NOW, batch=1)
+
+    assert rewinds == [datasets.POSTS.name]
+    assert len(report.repaired) == 2
+    assert {r["external_id"] for r in read_all(tmp_path, datasets.POSTS)} == {"p1", "p2", "p3"}
+
+
+class StuckAside(LocalStore):
+    """A store whose move aside does nothing: the partition stays unreadable."""
+
+    def promote(self, staged, key):
+        if not key.endswith(".corrupt"):
+            super().promote(staged, key)
+
+
+def test_a_partition_still_unreadable_after_the_move_fails_the_dataset(engine, universe, tmp_path):
+    clock = Clock()
+    seed(engine, universe, clock, post("a", "calls"))
+    export_dataset(engine, [LocalStore(tmp_path)], datasets.POSTS, NOW)
+    zero(post_parts(tmp_path)[0])
+    clock.now = NOW + timedelta(hours=1)  # only a new row opens the partition again
+    seed(engine, universe, clock, post("b", "puts"))
+
+    result = export_all(engine, [StuckAside(tmp_path)], NOW)
+
+    report = next(d for d in result.datasets if d.dataset == datasets.POSTS.name)
+    assert not result.ok
+    assert report.error.startswith("CorruptPartition:")
+
+
+def test_clear_watermark_forgets_one_dataset_only(engine):
+    with engine.begin() as conn:
+        repository.set_watermark(conn, "one", NOW, NOW)
+        repository.set_watermark(conn, "two", NOW, NOW)
+        repository.clear_watermark(conn, "one")
+        repository.clear_watermark(conn, "absent")  # nothing to forget is not an error
+    with engine.connect() as conn:
+        assert repository.get_watermark(conn, "one") is None
+        assert repository.get_watermark(conn, "two") == NOW
+
+
 # --- a deadline: what is left waits for the next run ------------------------------------
 
 

@@ -35,10 +35,29 @@ from social_scraper.models import as_utc
 
 PART_FILE = "part.parquet"
 STAGED_SUFFIX = ".tmp"
+# Where an unreadable partition is moved: beside it, under a name no reader globs.
+CORRUPT_SUFFIX = ".corrupt"
 
 
 class VerifyError(RuntimeError):
     """The file read back is not the file we meant to write. Nothing was replaced."""
+
+
+class CorruptPartition(VerifyError):
+    """The partition already stored is not Parquet, so nothing can be merged into it.
+
+    By the time this is raised the object has been moved aside to `aside`, so the next
+    write starts the partition afresh. Its rows are not lost -- the operational database
+    keeps every row (`.claude/rules/data-lake.md`: bronze, not source of truth) -- but
+    only a caller that re-sends them all rebuilds it: `export.export_dataset` rewinds the
+    dataset's watermark. A caller that does not is failed like any `VerifyError`.
+    """
+
+    def __init__(self, store: str, key: str, aside: str, why: str) -> None:
+        super().__init__(f"{store}: {key}: unreadable ({why}); moved aside to {aside}")
+        self.store = store
+        self.key = key
+        self.aside = aside
 
 
 @dataclass(frozen=True)
@@ -107,7 +126,13 @@ def _read_existing(store: ObjectStore, key: str, schema: pa.Schema) -> pa.Table 
         data = store.get_bytes(key)
     except KeyError:
         return None
-    table = from_parquet(data)
+    try:
+        table = from_parquet(data)
+    except pa.ArrowInvalid as exc:
+        # The caller holds this partition's lock, so moving it is safe from other writers.
+        aside = key + CORRUPT_SUFFIX
+        store.promote(key, aside)
+        raise CorruptPartition(store.name, key, aside, str(exc)) from exc
     # Columns added to the spec since the file was written arrive as nulls.
     for field in schema:
         if field.name not in table.column_names:

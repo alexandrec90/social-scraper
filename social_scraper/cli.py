@@ -310,6 +310,8 @@ def cmd_export(settings: Settings, engine: Engine, args: argparse.Namespace) -> 
     for d in result.datasets:
         state = d.error or f"{d.rows} rows, {d.partitions} partitions"
         extra = f", {d.dropped_secrets} dropped (secret pattern)" if d.dropped_secrets else ""
+        if d.repaired:
+            extra += f", rebuilt unreadable {', '.join(d.repaired)}"
         print(f"{d.dataset}: {state}{extra}")
     return 0 if result.ok else 1
 

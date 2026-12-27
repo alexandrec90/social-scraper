@@ -23,6 +23,11 @@ A bucket whose server fails or cannot be reached (`store.LakeUnavailable`) defer
 same way, and from the first such dataset on: the operational database keeps every row,
 so a lake that is down costs lag, not data. Only an outage that outlasts
 `runner.LAKE_DOWN_FAILS_AFTER` fails the scrape (`runner.judge_lake`).
+
+A stored partition that is not Parquet (`writer.CorruptPartition`) is moved aside and
+rebuilt from the database: the dataset's watermark is rewound once and every row
+re-sent (`_rebuild`). Until 2026-11-12 it failed the dataset on every run, with nothing
+that would ever repair it.
 """
 
 from __future__ import annotations
@@ -42,7 +47,12 @@ from social_scraper.archive import datasets
 from social_scraper.archive.lock import TIMEOUT_S, LockTimeout
 from social_scraper.archive.manifest import DatasetSpec, ManifestError
 from social_scraper.archive.store import LakeUnavailable, ObjectStore, StoreError, stores_for
-from social_scraper.archive.writer import VerifyError, WriteOptions, write_partition
+from social_scraper.archive.writer import (
+    CorruptPartition,
+    VerifyError,
+    WriteOptions,
+    write_partition,
+)
 from social_scraper.config import Settings
 from social_scraper.db import repository, schema
 from social_scraper.models import as_utc
@@ -79,6 +89,9 @@ class DatasetExport:
     error: str | None = None
     # Why the rest of this dataset waits for the next run: the export ran out of time.
     deferred: str | None = None
+    # "<store>: <key>" of each stored partition found unreadable, moved aside and rebuilt
+    # from the database (`_rebuild`). A notice, not an error: no row was lost.
+    repaired: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -171,6 +184,7 @@ def export_dataset(
     """Export `spec`'s rows past its watermark. Past `deadline`, the rest is `deferred`."""
     table, ts_column = SOURCES[spec.name]
     report = DatasetExport(spec.name)
+    rewound = False
     while True:
         with engine.connect() as conn:
             rows = fetch_batch(
@@ -182,7 +196,11 @@ def export_dataset(
         groups: dict[str, list[dict]] = defaultdict(list)
         for row in out:
             groups[spec.partition_of(row)].append(row)
-        report.deferred = _write_groups(stores, spec, groups, now, deadline)
+        try:
+            report.deferred = _write_groups(stores, spec, groups, now, deadline)
+        except CorruptPartition as exc:
+            rewound = _rebuild(engine, spec, report, exc, rewound)
+            continue  # this batch again, or the first one after the rewind
         if report.deferred:
             return report  # the watermark stays: the next run exports these rows again
         with engine.begin() as conn:
@@ -193,6 +211,29 @@ def export_dataset(
         # No "short page means done" shortcut: `fetch_batch` returns a short page when
         # it holds back a split timestamp, and stopping there would strand those rows.
     return report
+
+
+def _rebuild(
+    engine: Engine, spec: DatasetSpec, report: DatasetExport, exc: CorruptPartition, rewound: bool
+) -> bool:
+    """A stored partition was unreadable and is moved aside (`CorruptPartition`): re-send
+    every row of the dataset, so the merge rebuilds it from the operational database,
+    which prunes none of them. Returns that the watermark is now rewound.
+
+    One rewind a run is enough. The pass after it sends every row, and a partition found
+    unreadable during it has taken none of them yet -- writing one would have read it --
+    so retrying that batch rebuilds it. The same object twice means moving it aside did
+    not take, and fails the dataset rather than looping.
+    """
+    where = f"{exc.store}: {exc.key}"
+    if where in report.repaired:
+        raise exc
+    report.repaired.append(where)
+    log.warning("export of %s: %s -- rebuilding it from the database", spec.name, exc)
+    if not rewound:
+        with engine.begin() as conn:
+            repository.clear_watermark(conn, spec.name)
+    return True
 
 
 def _write_groups(
