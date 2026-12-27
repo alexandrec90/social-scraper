@@ -62,7 +62,12 @@ def install(check, tmp_path, universe):
     return root
 
 
-def test_main_measures_the_partitions_and_leaves_the_lake_alone(check, install, tmp_path, capsys):
+def test_main_measures_the_partitions_and_leaves_the_lake_alone(
+    check, install, tmp_path, capsys, monkeypatch
+):
+    # Exported settings, as CI's Postgres job has, name some other database and lake.
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    monkeypatch.setenv("ARCHIVE_ROOT", "elsewhere")
     lake = {p: p.read_bytes() for p in (install / "lake").rglob("*.parquet")}
     assert check.main(["--install", str(install), "--work", str(tmp_path)]) == 0
     out = capsys.readouterr().out.splitlines()

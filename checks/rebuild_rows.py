@@ -21,6 +21,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 from sqlalchemy import create_engine, insert, select
 from sqlalchemy.engine import Engine
 
@@ -39,6 +40,22 @@ from social_scraper.export import SOURCES, export_dataset
 
 PLATFORM, DAY = "reddit", date(2026, 8, 4)
 SPECS = (datasets.POSTS, datasets.MENTIONS)
+
+
+class InstallSettings(Settings):
+    """`Settings` where the install's `.env` beats the environment: a `DATABASE_URL` this
+    process happens to export is not the database of the checkout `--install` names."""
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return init_settings, dotenv_settings, env_settings, file_secret_settings
 
 
 @dataclass(frozen=True)
@@ -113,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install", type=Path, required=True, help="the collector's checkout")
     parser.add_argument("--work", type=Path, required=True, help="a scratch folder")
     args = parser.parse_args(argv)
-    settings = Settings(_env_file=args.install / ".env")
+    settings = InstallSettings(_env_file=args.install / ".env")
     # Relative in `.env`, against the checkout the scraper runs from.
     settings.archive_root = args.install / settings.archive_root
     engine = create_engine(settings.database_url)
