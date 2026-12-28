@@ -5,7 +5,10 @@ description = "Browser-driven social ingestion (Reddit, X, StockTwits, TradingVi
 requires-python = ">=3.12"
 dependencies = [
   "sqlalchemy>=2.0",
-  "psycopg[binary]>=3.2",
+  # The bare name carries the floor, here and for `moto`: Dependabot never updates a
+  # package declared only with an extra (dependabot/dependabot-core#16431).
+  "psycopg>=3.2",
+  "psycopg[binary]",
   "pyarrow>=17.0",
   "duckdb>=1.1",
   # DuckDB converts a TIMESTAMPTZ to a Python datetime through pytz but does not declare
@@ -39,7 +42,8 @@ dev = [
   "pre-commit>=4.6",
   # An in-process S3 for the lake export's tests: real boto3 requests and error codes,
   # no network and no bucket credentials.
-  "moto[s3]>=5.0",
+  "moto>=5.0",
+  "moto[s3]",
 ]
 
 [build-system]
