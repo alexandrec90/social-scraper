@@ -30,10 +30,9 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from social_scraper.db import repository, schema
-from social_scraper.models import X, as_utc
+from social_scraper.models import as_utc
 from social_scraper.runner import REPORT_FILE
-from social_scraper.throttle import PERSON_STEP, name_pc
-from social_scraper.x.pace import describe, read_state
+from social_scraper.throttle import name_pc
 
 log = logging.getLogger(__name__)
 
@@ -67,21 +66,17 @@ def breaker_states(conn: Connection, now: datetime) -> dict[str, dict[str, Any]]
     until when, why, and how many failures in a row.
 
     A platform that failed but whose block has run out is still listed, unblocked: it is
-    due a retry, and the last one failed. One with no failures and no block is not. One
-    waiting on a person's step is `owed`, and blocked until it is taken, whatever its
-    cooldown says (`throttle.Throttle.check`).
+    due a retry, and the last one failed. One with no failures and no block is not.
     """
     t = schema.throttle_state
     found: dict[str, dict[str, Any]] = {}
     for r in conn.execute(select(t)):
         until = as_utc(r.blocked_until) if r.blocked_until is not None else None
-        owed = PERSON_STEP in (r.reason or "")
-        blocked = owed or (until is not None and until > now)
+        blocked = until is not None and until > now
         if not blocked and not r.consecutive_failures:
             continue
         found[r.platform] = {
             "blocked": blocked,
-            "owed": owed,
             "blockedUntil": _iso(until),
             "reason": name_pc(r.reason) if r.reason else r.reason,
             "failures": int(r.consecutive_failures or 0),
@@ -119,7 +114,7 @@ def platform_rows(conn: Connection, now: datetime) -> list[dict[str, Any]]:
     }
     for platform in breakers.keys() - found.keys():
         found[platform] = {"platform": platform, "posts": 0, "lastDay": 0, "lastSeen": None}
-    idle = {"blocked": False, "owed": False, "blockedUntil": None, "reason": None, "failures": 0}
+    idle = {"blocked": False, "blockedUntil": None, "reason": None, "failures": 0}
     return [{**found[p], **breakers.get(p, idle)} for p in sorted(found)]
 
 
@@ -193,10 +188,6 @@ def snapshot(engine: Engine, logs_dir: Path, now: datetime) -> dict[str, Any]:
             "trending": [{"symbol": s, "posts": n} for s, n in trending],
             "recent": recent_posts(conn),
         }
-    account = read_state(engine, X)
-    for row in body["platforms"]:
-        # The scrape keeps these counts as it loads; nothing is worked out here.
-        row["note"] = describe(account, now) if account and row["platform"] == X else None
     body["lastRun"] = run_summary(read_run_report(logs_dir))
     return body
 
@@ -328,16 +319,9 @@ function until(iso) {
 }
 function status(p) {
   const why = p.reason ? ": " + p.reason : "";
-  if (p.owed) return ["BLOCKED until you act" + why, "bad"];
   if (p.blocked) return ["BLOCKED " + until(p.blockedUntil) + why, "bad"];
   if (p.failures) return ["failing (" + p.failures + " in a row)" + why, "warn"];
   return ["ok", "ok"];
-}
-function statusCell(p) {
-  const cell = el("div");
-  cell.append(el("div", ...status(p)));
-  if (p.note) cell.append(el("div", p.note));
-  return cell;
 }
 function render(d) {
   $("sub").textContent = "updated " + new Date(d.generatedAt).toLocaleString();
@@ -357,7 +341,7 @@ function render(d) {
   rows($("platforms"),
     [["platform"], ["posts", "n"], ["new, 24 h", "n"], ["last seen"], ["status"]],
     d.platforms.map((p) => [[p.platform], num(p.posts), num(p.lastDay), [ago(p.lastSeen)],
-      statusCell(p)]));
+      status(p)]));
   const blocked = d.platforms.filter((p) => p.blocked).map((p) => p.platform);
   $("blocked").textContent = blocked.length ? "blocked: " + blocked.join(", ") : "";
   $("blocked").style.display = blocked.length ? "block" : "none";
