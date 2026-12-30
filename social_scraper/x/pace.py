@@ -174,9 +174,7 @@ def describe(state: PaceState, now: datetime) -> str:
     """The account's state for the owner: the lock, the loads since the login, the pace."""
     since = "since your last login" if state.login_at else "since this pace began"
     if state.locked_at is None:
-        building = (
-            f", building to {state.ceiling}" if allowance(state, now) < state.ceiling else ""
-        )
+        building = f", building to {state.ceiling}" if allowance(state, now) < state.ceiling else ""
         today = sum(size for _, size in state.visits)
         planned = f"{today} planned today" if today else "a quiet day today"
         return (

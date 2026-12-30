@@ -127,9 +127,7 @@ def crawl_reddit(
     return stats
 
 
-def x_plan(
-    settings: Settings, leagues: tuple[League, ...], signed_in: bool = True
-) -> SportsXPlan:
+def x_plan(settings: Settings, leagues: tuple[League, ...], signed_in: bool = True) -> SportsXPlan:
     """Searches for the account, or timelines signed out; the throttle's pace ends the
     crawl when the visit has fewer loads left than `sports_x_pages_per_cycle`."""
     return SportsXPlan(

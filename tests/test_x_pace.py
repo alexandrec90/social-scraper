@@ -500,5 +500,3 @@ def test_x_really_broken_is_still_an_error_within_days(seed):
     pc.browser.default = EMPTY
     pc.run(7)
     assert any("no X load has captured anything" in e for e in pc.errors)
-
-
