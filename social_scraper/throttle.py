@@ -23,11 +23,6 @@ Every page load goes through `Throttle.acquire()` first and reports back through
   included, a rate limit is a notice while the breaker can still answer it: the load
   before it succeeded, and the pause it set is short of `backoff_max`. A limit on the
   first load after a pause, or one the longest pause has to answer, is an error.
-- **A person's step** -- a challenge whose reason names one (`PERSON_STEP`: X's locked
-  account) does not end with its cooldown. Nothing loads until the step is recorded
-  (`step_taken`): on 2026-12-19, -23 and -27 the retry after each cooldown only loaded X
-  signed in to an account that was still locked.
-- **Visits** -- an optional `Pace` says which cycles may load at all (`x.pace.VisitPace`).
 
 The store is a protocol so the rules are unit-tested against memory and run against
 Postgres (`db.throttle_store.DbThrottleStore`).
@@ -124,21 +119,6 @@ class Policy:
     timezone: str = "UTC"
     # No page load starts after this (aware) time; None is no limit.
     deadline: datetime | None = None
-    # The shortest and longest pause inside a page, between scrolls (`Throttle.dwell`).
-    dwell_s: tuple[float, float] = (4.0, 12.0)
-
-
-class Pace(Protocol):
-    """Which cycles may load a platform, on top of the policy's spacing and budgets."""
-
-    def check(self, now: datetime) -> None:
-        """Raise `ThrottleStop` when nothing is due."""
-        ...
-
-    def remaining(self, now: datetime) -> int: ...
-    def recorded(self, outcome: str, now: datetime, detail: str) -> str:
-        """Note a load; the detail to report for it."""
-        ...
 
 
 @dataclass
@@ -243,9 +223,7 @@ class Throttle:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
-        pace: Pace | None = None,
     ) -> None:
-        self.pace = pace
         self.policy = policy
         self.store = store
         self.clock = clock
@@ -259,14 +237,10 @@ class Throttle:
         if not in_active_hours(p.active_hours, local_hour):
             raise OutsideActiveHours(f"{p.platform}: outside active hours {p.active_hours}")
         block = self.store.get_block(p.platform)
-        if PERSON_STEP in (block.reason or ""):
-            raise CircuitOpen(f"{p.platform}: paused until the step is taken ({block.reason})")
         if block.blocked_until is not None and block.blocked_until > now:
             raise CircuitOpen(
                 f"{p.platform}: paused until {block.blocked_until:%Y-%m-%d %H:%M}Z ({block.reason})"
             )
-        if self.pace is not None:
-            self.pace.check(now)
         if self.store.count_since(p.platform, now - timedelta(hours=1)) >= p.hourly_budget:
             raise BudgetExhausted(f"{p.platform}: hourly budget {p.hourly_budget} used")
         if self.store.count_since(p.platform, now - timedelta(days=1)) >= p.daily_budget:
@@ -293,11 +267,9 @@ class Throttle:
         if wait > 0:
             self.sleep(wait)
 
-    def dwell(self, lo: float | None = None, hi: float | None = None) -> None:
-        """A human pause inside a page (between scrolls), of the policy's `dwell_s` unless
-        given. Not counted as a request."""
-        least, most = self.policy.dwell_s
-        self.sleep(self.rng.uniform(least if lo is None else lo, most if hi is None else hi))
+    def dwell(self, lo: float = 4.0, hi: float = 12.0) -> None:
+        """A human pause inside a page (between scrolls). Not counted as a request."""
+        self.sleep(self.rng.uniform(lo, hi))
 
     def failing(self) -> bool:
         """Whether the last `ERROR_STREAK` loads on this platform all failed -- across
@@ -342,20 +314,17 @@ class Throttle:
         steps = max(failures, self.store.failures_since(p.platform, since))
         return min(p.backoff_base_minutes * 2 ** (steps - 1), p.backoff_max_minutes)
 
-    def record(self, outcome: str, kind: str, status: int | None = None, detail: str = "") -> str:
-        """Log the request and move the circuit breaker according to `outcome`. Returns the
-        detail to report: `detail`, or what the pace made of it."""
+    def record(self, outcome: str, kind: str, status: int | None = None, detail: str = "") -> None:
+        """Log the request and move the circuit breaker according to `outcome`."""
         p, now = self.policy, self.clock()
         self.store.log_request(p.platform, now, kind, status, outcome == OK)
-        if self.pace is not None:
-            detail = self.pace.recorded(outcome, now, detail)
         if outcome == LOGIN_REQUIRED:
-            return detail
+            return
         block = self.store.get_block(p.platform)
         if outcome == OK:
             if block.consecutive_failures or block.blocked_until:
                 self.store.set_block(p.platform, Block(None, None, 0), now)
-            return detail
+            return
         failures = block.consecutive_failures + 1
         until: datetime | None
         if outcome == CHALLENGED:
@@ -374,4 +343,3 @@ class Throttle:
         self.store.set_block(p.platform, Block(until, reason, failures), now)
         if until is not None:
             log.warning("%s paused until %s -- %s", p.platform, until.isoformat(), reason)
-        return detail

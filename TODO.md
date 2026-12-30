@@ -52,8 +52,8 @@
       `SPORT|League` label into the right league's `mise_o_jeu` in `sports-leagues.toml`
       (or add the league). Until then every label shows as unmapped
 - [ ] Decide the budgets before `DOMAINS=stocks,sports`: stocks alone already uses
-      ~900 of `REDDIT_DAILY_BUDGET=1000`. Sports adds ~10 Reddit loads a cycle; X's few
-      visits a day would be shared between the two, not raised
+      ~900 of `REDDIT_DAILY_BUDGET=1000`, and X's 90/day fits 3 pages a cycle. Sports
+      adds ~10 Reddit loads and `SPORTS_X_PAGES_PER_CYCLE` X pages a cycle
 - [ ] `uv run social-scraper sports-sync` once (about ten minutes), so the first cycles
       do not trickle the leagues in two at a time
 - [ ] Put a few known-good sports accounts (beat reporters, insiders) in

@@ -25,7 +25,6 @@ from social_scraper.config import Settings
 from social_scraper.db import schema
 from social_scraper.browser import SSR_PAYLOAD_SUFFIX
 from social_scraper.fetch import PageResult
-from social_scraper.models import X, X_PUBLIC
 from social_scraper.symbols.universe import Security, Universe
 
 NOW = datetime(2026, 9, 28, 15, 0, tzinfo=UTC)
@@ -156,32 +155,6 @@ def make_universe(*symbols: str) -> Universe:
 @pytest.fixture
 def universe() -> Universe:
     return make_universe("AAPL", "NVDA", "TSLA", "AMD", "GME", "SPY", "QQQ", "IT", "ON", "BRK-B")
-
-
-class OpenVisit:
-    """A pace with a visit always due and `loads` left in it."""
-
-    def __init__(self, loads: int = 1) -> None:
-        self.loads = loads
-
-    def check(self, now: datetime) -> None:
-        return None
-
-    def remaining(self, now: datetime) -> int:
-        return self.loads
-
-    def recorded(self, outcome: str, now: datetime, detail: str) -> str:
-        return detail
-
-
-@pytest.fixture
-def x_visit_due(monkeypatch: pytest.MonkeyPatch) -> None:
-    """X crawlable on every cycle, signed in and out. Whether a visit is due is drawn at
-    random (`x/pace.py`), which `test_x_pace.py` owns."""
-    monkeypatch.setattr(
-        "social_scraper.x.pace.pace_for",
-        lambda settings, platform, engine: OpenVisit() if platform in (X, X_PUBLIC) else None,
-    )
 
 
 class FakeBrowser:
