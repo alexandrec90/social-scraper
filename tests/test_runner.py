@@ -6,6 +6,7 @@ from conftest import (
     LAKE_BUCKET,
     FakeBrowser,
     IsolatedSettings,
+    OpenVisit,
     bucket_keys,
     old_reddit_page,
     old_reddit_thread_html,
@@ -30,6 +31,7 @@ from social_scraper.models import (
     STOCKTWITS,
     TRADINGVIEW,
     X,
+    X_PUBLIC,
 )
 from social_scraper.runner import (
     RunReport,
@@ -44,7 +46,9 @@ from social_scraper.runner import (
     x_plan,
 )
 from social_scraper.symbols.universe import Universe
-from social_scraper.throttle import ERROR_STREAK, Block
+from social_scraper.throttle import ERROR_STREAK, PERSON_STEP, Block, MemoryThrottleStore
+
+pytestmark = pytest.mark.usefixtures("x_visit_due")
 
 DIRECTORY = (
     "Nasdaq Traded|Symbol|Security Name|Listing Exchange|Market Category|ETF|Round Lot Size|Test Issue\n"
@@ -66,9 +70,10 @@ def settings(tmp_path):
         reddit_max_delay_s=0,
         reddit_active_hours="",
         x_active_hours="",
-        x_pages_per_cycle=1,
-        x_min_delay_s=0,
-        x_max_delay_s=0,
+        x_account_min_delay_s=0,
+        x_account_max_delay_s=0,
+        x_public_min_delay_s=0,
+        x_public_max_delay_s=0,
     )
 
 
@@ -93,7 +98,11 @@ def test_policy_for_each_platform(settings):
     reddit = policy_for(settings, REDDIT)
     x = policy_for(settings, X)
     assert reddit.platform == REDDIT and reddit.active_hours is None
-    assert x.platform == X and x.daily_budget == settings.x_daily_budget
+    public = policy_for(settings, X_PUBLIC)
+    assert x.platform == X and x.daily_budget == settings.x_account_daily_budget
+    assert public.platform == X_PUBLIC and public.daily_budget == settings.x_public_daily_budget
+    assert x.dwell_s == public.dwell_s == (settings.x_min_dwell_s, settings.x_max_dwell_s)
+    assert reddit.dwell_s != x.dwell_s
     assert x.timezone == settings.scraper_timezone
     assert x.block_cooldown_max_hours == settings.block_cooldown_max_hours
 
@@ -102,11 +111,51 @@ def test_policy_for_reddit_keeps_its_own_active_hours(settings):
     rested = settings.model_copy(update={"reddit_active_hours": "6-24"})
     assert policy_for(rested, REDDIT).active_hours == (6, 24)
     assert policy_for(rested, X).active_hours is None
+    workday = settings.model_copy(update={"x_active_hours": "9-17"})
+    assert policy_for(workday, X).active_hours == policy_for(workday, X_PUBLIC).active_hours
 
 
-def test_x_plan_mirrors_settings(settings):
-    plan = x_plan(settings)
-    assert plan.pages == 1 and plan.queries == settings.x_queries
+def test_x_plan_searches_signed_in_and_reads_timelines_signed_out(settings):
+    plan, public = x_plan(settings, 3), x_plan(settings, 3, signed_in=False)
+    assert plan.pages == 3 and plan.queries == settings.x_queries
+    assert (plan.signed_in, plan.search_share) == (True, 1.0)
+    assert (public.signed_in, public.search_share) == (False, 0.0)
+
+
+def test_a_visit_is_shared_with_the_sports_crawl_only_when_there_is_one(settings):
+    throttle = runner.Throttle(policy_for(settings, X), MemoryThrottleStore(), pace=OpenVisit(3))
+    assert runner.x_pages(settings, throttle) == 3
+    both = settings.model_copy(update={"domains": "stocks,sports"})
+    assert runner.x_pages(both, throttle) == 2
+    throttle.pace = OpenVisit(0)
+    assert runner.x_pages(settings, throttle) == 1, "the throttle refuses it, not the plan"
+
+
+def test_x_is_crawled_signed_in_for_searches_and_signed_out_for_timelines(settings, engine):
+    settings.symbol_universe_max_age_hours = 1e9
+    settings.x_seed_accounts = "alice"
+    browsers = {X: FakeBrowser(), X_PUBLIC: FakeBrowser()}
+    for browser in browsers.values():
+        browser.default = PageResult(200, "https://x.com/search")
+    report = run_cycle(settings, engine, (X,), factory=browsers.get, export=False)
+    assert set(report.platforms) == {X, X_PUBLIC}
+    assert [u.split("?")[0] for u in browsers[X].calls] == ["https://x.com/search"]
+    assert browsers[X_PUBLIC].calls == ["https://x.com/alice"]
+    assert settings.profile_dir(X) != settings.profile_dir(X_PUBLIC)
+
+
+def test_timelines_go_on_signed_out_while_the_account_waits_on_its_owner(settings, engine):
+    settings.symbol_universe_max_age_hours = 1e9
+    settings.x_seed_accounts = "alice"
+    now = datetime.now(UTC)
+    locked = Block(now - timedelta(days=9), f"challenged: locked -- {PERSON_STEP} log in", 1)
+    DbThrottleStore(engine).set_block(X, locked, now)
+    public = FakeBrowser()
+    public.default = PageResult(200, "https://x.com/alice")
+    # No browser for X: its cooldown is long over, but nobody has logged in.
+    report = run_cycle(settings, engine, (X,), factory={X_PUBLIC: public}.get, export=False)
+    assert "until the step is taken" in report.platforms[X]["skipped"]
+    assert report.platforms[X_PUBLIC]["requests"] == 1
 
 
 def test_default_browser_factory_builds_a_profile_per_platform(settings):
@@ -160,7 +209,7 @@ def test_run_platform_skips_a_paused_platform_without_a_browser(settings, engine
 
 
 def test_run_platform_skips_when_the_budget_is_spent(settings, engine):
-    settings.x_hourly_budget = 0
+    settings.x_account_hourly_budget = 0
     ingestor = runner.Ingestor(engine, Universe({}))
     result = run_platform(settings, X, engine, ingestor, lambda p: FakeBrowser())
     assert "budget" in result["skipped"] and "error" not in result
@@ -488,7 +537,8 @@ def test_xs_page_in_an_offline_cycle_is_part_of_it(feed_settings, engine):
     went wrong" page, read as a rate limit after a pause: an error, and the failure."""
     past_a_pause(engine, STOCKTWITS, ERROR_STREAK, "server_error: HTTP None")
     past_a_pause(engine, X, 2, "rate_limited: rate-limit page")
-    browsers = {STOCKTWITS: offline_browser(), X: x_shell_browser()}
+    shell = x_shell_browser()
+    browsers = {STOCKTWITS: offline_browser(), X: shell, X_PUBLIC: shell}
     report = run_cycle(feed_settings, engine, (STOCKTWITS, X), factory=browsers.get, export=False)
     runner.judge_offline(report, 0)
     assert report.ok, report.errors
@@ -531,7 +581,7 @@ def test_any_other_failure_in_the_cycle_means_it_is_not_offline(feed_settings, e
     past_a_pause(engine, STOCKTWITS, ERROR_STREAK, "server_error: HTTP None")
     locked = FakeBrowser()
     locked.default = PageResult(200, "https://x.com/account/access")
-    browsers = {STOCKTWITS: offline_browser(), X: locked}
+    browsers = {STOCKTWITS: offline_browser(), X: locked, X_PUBLIC: locked}
     report = run_cycle(feed_settings, engine, (STOCKTWITS, X), factory=browsers.get, export=False)
     assert report.offline is None and report.offline_errors == []
     assert {e.split(":")[0] for e in report.errors} == {STOCKTWITS, X}

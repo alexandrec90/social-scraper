@@ -594,8 +594,74 @@ def test_a_cycle_that_loaded_nothing_is_no_drought(engine, universe):
     s, _ = every_load_empty(engine, universe, clock)
     s.judge_drought()  # no load this cycle: the clock does not start
     with engine.connect() as conn:
-        key = scraper_mod.LAST_CAPTURE_PREFIX + s.accounts_table.name
-        assert repository.get_state(conn, key) is None
+        assert repository.get_state(conn, s.dry_key) is None
+
+
+def test_one_empty_page_after_a_quiet_day_is_no_drought(engine, universe):
+    """The clock used to run from the last capture, so a day with no visit on purpose made
+    the first empty page after it "captured nothing for 24 h"."""
+    clock = Clock()
+    s, browser = every_load_empty(engine, universe, clock)
+    browser.default = page(x_tweet_classic("1", "$NVDA", ALICE, ("NVDA",)))
+    s.run()
+    clock.now = NOW + timedelta(hours=60)
+    s, _ = every_load_empty(engine, universe, clock)
+    assert not any("captured anything" in e for e in s.run().errors)
+    clock.now += timedelta(hours=48)  # another quiet day, and a second empty cycle
+    s, _ = every_load_empty(engine, universe, clock)
+    assert not any("captured anything" in e for e in s.run().errors)
+    clock.now += timedelta(hours=4)  # a third with nothing in between: broken
+    s, _ = every_load_empty(engine, universe, clock)
+    assert any("captured anything for 52 h" in e for e in s.run().errors)
+
+
+def signed_out(engine, universe, browser, clock=None, **plan):
+    return scraper(
+        engine, universe, browser, clock, **{"search_share": 0.0, "signed_in": False, **plan}
+    )
+
+
+def test_signed_out_reads_timelines_and_never_searches(engine, universe):
+    with engine.begin() as conn:
+        accounts.add_seeds(conn, ["alice"], NOW)
+    browser = FakeBrowser(
+        {"https://x.com/alice": timeline_page(x_tweet_classic("2", "$NVDA", ALICE, ("NVDA",)))}
+    )
+    stats = signed_out(engine, universe, browser, watchlist=("NVDA",)).run()
+    assert browser.calls == ["https://x.com/alice"]
+    assert stats.timelines == 1 and stats.ingest.stored == 1
+
+
+@pytest.mark.parametrize("wall", ["https://x.com/i/flow/login", "https://x.com/account/access"])
+def test_x_refusing_a_signed_out_reader_pauses_it_and_asks_nobody(engine, universe, wall):
+    """Never an owner's step: nobody is signed in there, and the account is not used instead."""
+    with engine.begin() as conn:
+        accounts.add_seeds(conn, ["alice", "bob"], NOW)
+    clock, browser = Clock(), FakeBrowser()
+    browser.default = PageResult(200, wall)
+    s = signed_out(engine, universe, browser, clock)
+    stats = s.run()
+    assert len(browser.calls) == 1 and stats.errors == [] and len(stats.notices) == 1
+    block = s.throttle.store.get_block("x")
+    assert block.blocked_until > NOW and "person" not in block.reason
+    # Refused again after the pause: no longer a passing thing.
+    clock.now = block.blocked_until + timedelta(minutes=1)
+    again = s.run()
+    assert len(again.errors) == 1 and "asks for a sign-in" in again.errors[0]
+
+
+def test_signed_out_reading_does_not_hide_a_signed_in_drought(engine, universe):
+    clock = Clock()
+    for hours in (0, 12):
+        clock.now = NOW + timedelta(hours=hours)
+        s, _ = every_load_empty(engine, universe, clock)
+        s.run()
+    clock.now = NOW + scraper_mod.DROUGHT
+    browser = FakeBrowser()
+    browser.default = timeline_page(x_tweet_classic("2", "$NVDA", ALICE, ("NVDA",)))
+    assert signed_out(engine, universe, browser, clock).run().timelines
+    s, _ = every_load_empty(engine, universe, clock)
+    assert any("captured anything" in e for e in s.run().errors)
 
 
 def test_an_unavailable_account_is_x_working_not_a_drought(engine, universe):

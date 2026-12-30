@@ -88,8 +88,8 @@ reaches what ibkr_trader reads. No LLM is involved.
   chatter about the events.
 
 Both domains draw on the same Reddit and X budgets: the defaults are sized for stocks
-alone, so raise `REDDIT_DAILY_BUDGET` / `X_DAILY_BUDGET` (or lower the per-cycle pages)
-when turning sports on. `sports-sync` refreshes every league from Wikidata at once
+alone, so raise `REDDIT_DAILY_BUDGET` when turning sports on. X's visits are shared
+between the two; leave its budgets alone. `sports-sync` refreshes every league from Wikidata at once
 instead of the cycle's two at a time.
 
 ## Platforms
@@ -125,14 +125,29 @@ what `scrape all` crawls.
 
 Every page load goes through one throttle per platform (`social_scraper/throttle.py`):
 
-| Guard | Reddit default | X default |
-| --- | --- | --- |
-| Jittered gap between page loads | 15-40 s | 60-180 s |
-| Hourly / daily budget (persisted in Postgres, survives restarts) | 90 / 1000 | 8 / 90 |
-| Active hours (local time) | 06:00-23:59 | 08:00-22:59 |
-| Page loads per cycle | all subreddits | 3, with slow jittered scrolls |
-| Rate limit (429, "try reloading") | back off 30 min, doubling, capped at 12 h | same |
-| Challenge (captcha, locked account, network block) | stop for 24 h, doubling to 96 h | same |
+| Guard | Reddit default | X, signed in (searches) | X, signed out (timelines) |
+| --- | --- | --- | --- |
+| Jittered gap between page loads | 15-40 s | 45-420 s | 30-240 s |
+| Hourly / daily budget (persisted in Postgres, survives restarts) | 90 / 1000 | 6 / 15 | 8 / 40 |
+| Active hours (local time) | 06:00-23:59 | 08:00-22:59 | same |
+| When it loads | every cycle | a few visits of 2-4 pages, hours apart | visits of 2-6 pages |
+| Rate limit (429, "try reloading") | back off 30 min, doubling, capped at 12 h | same | same |
+| Challenge (captcha, locked account, network block) | stop for 24 h, doubling to 96 h | stop until `login x` | as Reddit |
+
+**X's visits** (`social_scraper/x/pace.py`). Each day's loads are drawn at random: some days
+none, some a handful, most between half the allowance and all of it, split into short
+visits at random times. The signed-in allowance starts at 3 loads a day and builds to 15
+over ten days.
+
+When X locks the account, nothing loads signed in until you have run `login x` on the
+collector PC. It then builds up again from 3, to at most half of the old ceiling. A second
+lock at the lowered pace stops signed-in reading altogether, because slowing down did not
+help; `uv run social-scraper login x --start-over` is how you choose to try again.
+Signed-out reading goes on throughout, in a browser profile of its own. The dashboard says
+when the lock came, how many pages had loaded since your login, and the current pace.
+
+The pace is a precaution, not a proven cure. About 77 loads a day ran for five weeks in
+October 2026 without a lock, and the same pace was then locked three times in December.
 
 The added platforms have the same guards with their own defaults (`config.py`,
 `.env.example`): StockTwits 6-15 s apart, 30/h and 400/day; TradingView 10-30 s, 12/h,

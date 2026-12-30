@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from social_scraper.models import PLATFORMS
+from social_scraper.models import PLATFORMS, X, X_PUBLIC
 
 DEFAULT_SUBREDDITS = (
     "wallstreetbets,stocks,investing,options,StockMarket,pennystocks,Daytrading,"
@@ -116,20 +116,30 @@ class Settings(BaseSettings):
     reddit_post_opens_per_cycle: int = 6
 
     # --- x -----------------------------------------------------------------------------
-    # 3 pages a cycle x 2 cycles an hour x 15 active hours = 90: the loop's own pace fits
-    # the daily budget, so it never runs dry mid-afternoon and bursts again at the reset.
-    x_min_delay_s: float = 60.0
-    x_max_delay_s: float = 180.0
-    x_hourly_budget: int = 8
-    x_daily_budget: int = 90
-    x_pages_per_cycle: int = 3
+    # X is read in a few visits a day at random times, not on every cycle (`x/pace.py`).
+    # Named `x_account_*` and `x_public_*`, not `x_*`: a `.env` that still sets the old
+    # X_DAILY_BUDGET=90 or X_PAGES_PER_CYCLE=3 must not bring the old pace back.
+    #
+    # Signed in: searches only. The daily budget is the most a day may ever reach, after
+    # the build-up; most days get less.
+    x_account_min_delay_s: float = 45.0
+    x_account_max_delay_s: float = 420.0
+    x_account_hourly_budget: int = 6
+    x_account_daily_budget: int = 15
+    # Signed out: profile timelines, about 5 posts each (measured 2026-12-29).
+    x_public_min_delay_s: float = 30.0
+    x_public_max_delay_s: float = 240.0
+    x_public_hourly_budget: int = 8
+    x_public_daily_budget: int = 40
+    # The pause between scrolls, for both: reading, which varies more than skimming.
+    x_min_dwell_s: float = 3.0
+    x_max_dwell_s: float = 45.0
     x_scrolls_per_page: int = 3
     x_active_hours: str = "8-23"
     x_discovery_queries: str = DEFAULT_X_QUERIES
     x_seed_accounts: str = ""
     x_max_tracked_accounts: int = 150
     x_min_followers: int = 500
-    x_search_share: float = 0.4
 
     # --- the platforms added beside Reddit and X ------------------------------------------
     # Each has its own browser profile (or none, for an API), throttle, budgets and active
@@ -282,8 +292,9 @@ class Settings(BaseSettings):
         return parse_hours(self.reddit_active_hours)
 
     def hours_of(self, platform: str) -> tuple[int, int] | None:
-        """`<PLATFORM>_ACTIVE_HOURS`, parsed."""
-        return parse_hours(getattr(self, f"{platform}_active_hours"))
+        """`<PLATFORM>_ACTIVE_HOURS`, parsed. X signed out keeps X's."""
+        name = X if platform == X_PUBLIC else platform
+        return parse_hours(getattr(self, f"{name}_active_hours"))
 
     @property
     def enabled_platforms(self) -> tuple[str, ...]:

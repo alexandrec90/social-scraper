@@ -60,6 +60,7 @@ from social_scraper.models import (
     STOCKTWITS,
     TRADINGVIEW,
     X,
+    X_PUBLIC,
 )
 from social_scraper.pipeline import Ingestor
 from social_scraper.polymarket import cycle as polymarket_cycle
@@ -72,9 +73,13 @@ from social_scraper.symbols.universe import Universe, load_universe
 from social_scraper.throttle import RATE_LIMITED, Policy, Throttle, ThrottleStop
 from social_scraper.tradingview import scraper as tradingview_scraper
 from social_scraper.x import accounts
+from social_scraper.x import pace as x_pace
 from social_scraper.x.scraper import XPlan, XScraper
 
 log = logging.getLogger(__name__)
+
+# X's two crawls: with the account, and signed out (`models.X_PUBLIC`).
+X_CRAWLS = (X, X_PUBLIC)
 
 REPORT_FILE = "scrape-run.json"
 # Timing jitter only; SystemRandom because nothing here needs a reproducible sequence.
@@ -315,14 +320,18 @@ def cycle_start(now: datetime, fired: str | None) -> datetime:
 
 def policy_for(settings: Settings, platform: str, deadline: datetime | None = None) -> Policy:
     """The throttle policy for `platform`: its own pace, budgets, hours and deadline,
-    read from the settings named after it (`<platform>_min_delay_s`, ...)."""
+    read from the settings named after it (`<platform>_min_delay_s`, ...), X's signed-in
+    ones from `x_account_*`."""
     s = settings
+    name = "x_account" if platform == X else platform
+    dwell = {"dwell_s": (s.x_min_dwell_s, s.x_max_dwell_s)} if platform in X_CRAWLS else {}
     return Policy(
+        **dwell,
         platform=platform,
-        min_delay_s=getattr(s, f"{platform}_min_delay_s"),
-        max_delay_s=getattr(s, f"{platform}_max_delay_s"),
-        hourly_budget=getattr(s, f"{platform}_hourly_budget"),
-        daily_budget=getattr(s, f"{platform}_daily_budget"),
+        min_delay_s=getattr(s, f"{name}_min_delay_s"),
+        max_delay_s=getattr(s, f"{name}_max_delay_s"),
+        hourly_budget=getattr(s, f"{name}_hourly_budget"),
+        daily_budget=getattr(s, f"{name}_daily_budget"),
         backoff_base_minutes=s.backoff_base_minutes,
         backoff_max_minutes=s.backoff_max_minutes,
         block_cooldown_hours=s.block_cooldown_hours,
@@ -333,16 +342,26 @@ def policy_for(settings: Settings, platform: str, deadline: datetime | None = No
     )
 
 
-def x_plan(settings: Settings) -> XPlan:
+def x_plan(settings: Settings, pages: int, signed_in: bool = True) -> XPlan:
+    """`pages` searches for the account, or `pages` timelines signed out."""
     return XPlan(
         watchlist=settings.watchlist_symbols,
         queries=settings.x_queries,
-        pages=settings.x_pages_per_cycle,
+        pages=pages,
         scrolls=settings.x_scrolls_per_page,
-        search_share=settings.x_search_share,
+        search_share=1.0 if signed_in else 0.0,
         max_tracked=settings.x_max_tracked_accounts,
         min_followers=settings.x_min_followers,
+        signed_in=signed_in,
     )
+
+
+def x_pages(settings: Settings, throttle: Throttle) -> int:
+    """The stock crawl's loads of the visit due now: all of them, or the larger half when
+    the sports crawl after it shares the visit. At least one, for the throttle to refuse."""
+    left = throttle.pace.remaining(throttle.clock()) if throttle.pace else 1
+    shared = SPORTS in settings.enabled_domains and settings.sports_x_pages_per_cycle > 0
+    return max(1, (left + 1) // 2 if shared else left)
 
 
 def default_browser_factory(settings: Settings) -> BrowserFactory:
@@ -376,7 +395,11 @@ def _crawl(
     browser: Browser,
     policies: PolicyFor,
 ):
-    throttle = Throttle(policies(settings, platform), DbThrottleStore(engine))
+    throttle = Throttle(
+        policies(settings, platform),
+        DbThrottleStore(engine),
+        pace=x_pace.pace_for(settings, platform, engine),
+    )
     if platform == REDDIT:
         options = RedditOptions(
             max_pages=settings.reddit_max_pages,
@@ -385,10 +408,11 @@ def _crawl(
             post_opens=settings.reddit_post_opens_per_cycle,
         )
         return RedditScraper(browser, throttle, ingestor, engine, options).run(settings.subreddits)
-    if platform == X:
+    if platform in X_CRAWLS:
         with engine.begin() as conn:
             accounts.add_seeds(conn, settings.x_seeds, datetime.now(UTC))
-        return XScraper(browser, throttle, ingestor, engine, x_plan(settings)).run()
+        plan = x_plan(settings, x_pages(settings, throttle), signed_in=platform == X)
+        return XScraper(browser, throttle, ingestor, engine, plan).run()
     crawl = {
         STOCKTWITS: stocktwits_scraper.crawl,
         TRADINGVIEW: tradingview_scraper.crawl,
@@ -408,7 +432,8 @@ def run_platform(
     """Crawl one platform; everything that goes wrong lands in the returned dict."""
     try:
         # Check before launching Chrome: a paused platform should cost nothing.
-        Throttle(policies(settings, platform), DbThrottleStore(engine)).check()
+        pace = x_pace.pace_for(settings, platform, engine)
+        Throttle(policies(settings, platform), DbThrottleStore(engine), pace=pace).check()
         with factory(platform) as browser:
             launch.started(engine, platform, datetime.now(UTC))
             stats = _crawl(settings, platform, engine, ingestor, browser, policies)
@@ -599,7 +624,16 @@ class CycleParts:
 
 def crawl_platform(parts: CycleParts, platform: str) -> dict[str, dict[str, Any]]:
     """Every domain's crawl of one platform, keyed by report label. Never raises for
-    what a crawl can go wrong with: each `run_platform` puts that in its result."""
+    what a crawl can go wrong with: each `run_platform` puts that in its result.
+
+    X is crawled signed in and then signed out, one after the other: both rewrite the same
+    accounts table, which two threads at once would deadlock on."""
+    if platform == X:
+        return {**_crawl_domains(parts, X), **_crawl_domains(parts, X_PUBLIC)}
+    return _crawl_domains(parts, platform)
+
+
+def _crawl_domains(parts: CycleParts, platform: str) -> dict[str, dict[str, Any]]:
     p = parts
     if platform == POLYMARKET:
         leagues = p.sports.leagues if p.sports is not None else None
@@ -609,11 +643,12 @@ def crawl_platform(parts: CycleParts, platform: str) -> dict[str, dict[str, Any]
         )
         return {POLYMARKET: result}
     results: dict[str, dict[str, Any]] = {}
-    if p.ingestor is not None and platform in STOCK_PLATFORMS:
+    site = X if platform == X_PUBLIC else platform
+    if p.ingestor is not None and site in STOCK_PLATFORMS:
         results[platform] = run_platform(
             p.settings, platform, p.engine, p.ingestor, p.factory, p.policies
         )
-    if p.sports is not None and platform in SPORTS_PLATFORMS:
+    if p.sports is not None and site in SPORTS_PLATFORMS:
         results[f"{platform}:{SPORTS}"] = sports_cycle.run_platform(
             p.settings, platform, p.engine, p.sports, p.factory, p.policies
         )

@@ -5,6 +5,7 @@ HTTP to it and nothing else."""
 import http.client
 import json
 import threading
+from dataclasses import asdict
 from datetime import timedelta
 
 import pytest
@@ -13,8 +14,9 @@ from sqlalchemy.exc import OperationalError
 
 from social_scraper import cli, dashboard
 from social_scraper.db import schema
-from social_scraper.db.repository import upsert_post
+from social_scraper.db.repository import set_state, upsert_post
 from social_scraper.runner import REPORT_FILE
+from social_scraper.x.pace import STATE_PREFIX, PaceState
 
 
 def post_row(external_id="p1", platform="reddit", **over):
@@ -146,11 +148,35 @@ def test_breaker_states_keep_a_lapsed_block_that_last_failed_as_unblocked(db):
     assert states == {
         "reddit": {
             "blocked": False,
+            "owed": False,
             "blockedUntil": (NOW - timedelta(minutes=1)).isoformat(),
             "reason": "challenged: HTTP 403",
             "failures": 2,
         }
     }
+
+
+def test_a_step_still_owed_blocks_after_its_cooldown(db):
+    owed = "challenged: locked -- a person's step: run `login x`"
+    with db.begin() as conn:
+        conn.execute(
+            schema.throttle_state.insert(), [breaker("x", NOW - timedelta(days=3), owed, 1)]
+        )
+    with db.connect() as conn:
+        x = dashboard.breaker_states(conn, NOW)["x"]
+    assert x["blocked"] and x["owed"]
+
+
+def test_the_snapshot_says_how_the_x_account_stands(db, tmp_path):
+    state = PaceState(since=NOW.isoformat(), ceiling=15, login_at=NOW.isoformat(), loads=4)
+    with db.begin() as conn:
+        upsert_post(conn, post_row("a"), NOW)
+        upsert_post(conn, post_row("b", platform="x"), NOW)
+        set_state(conn, STATE_PREFIX + "x", json.dumps(asdict(state)), NOW)
+    rows = {r["platform"]: r for r in dashboard.snapshot(db, tmp_path, NOW)["platforms"]}
+    assert rows["reddit"]["note"] is None
+    assert "4 loaded since your last login" in rows["x"]["note"]
+    assert "p.note" in dashboard.PAGE and "p.owed" in dashboard.PAGE
 
 
 def test_a_block_ending_exactly_now_is_over(db):
