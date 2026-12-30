@@ -369,6 +369,45 @@ def test_expired_block_allows_requests():
     t.check()
 
 
+def test_nothing_loads_while_a_person_s_step_is_owed_however_long_that_is():
+    """2026-12-19, -23 and -27: the retry after each cooldown loaded X, signed in, on an
+    account that was still locked."""
+    clock = Clock()
+    t, store, _ = make(clock)
+    t.record(CHALLENGED, "k", detail=f"locked -- {PERSON_STEP} log in")
+    clock.now = NOW + timedelta(days=400)
+    with pytest.raises(CircuitOpen, match="until the step is taken"):
+        t.check()
+    assert step_taken(store, "x", clock.now)
+    t.check()
+
+
+def test_the_pace_can_refuse_a_load_and_reword_a_failure():
+    class Closed:
+        def check(self, now):
+            raise throttle_mod.ThrottleStop("between visits")
+
+        def remaining(self, now):
+            return 0
+
+        def recorded(self, outcome, now, detail):
+            return f"{detail} ({outcome})"
+
+    t, store, _ = make()
+    assert t.record(ERROR, "k", detail="d") == "d", "no pace, no change"
+    t.pace = Closed()
+    with pytest.raises(throttle_mod.ThrottleStop, match="between visits"):
+        t.acquire()
+    assert t.record(CHALLENGED, "k", detail="locked") == "locked (challenged)"
+    assert store.get_block("x").reason == "challenged: locked (challenged)"
+
+
+def test_a_policy_can_read_more_slowly():
+    t, _, slept = make(dwell_s=(20, 30))
+    t.dwell()
+    assert 20 <= slept[0] <= 30
+
+
 def test_dwell_sleeps_within_bounds():
     t, _, slept = make()
     t.dwell(1, 2)

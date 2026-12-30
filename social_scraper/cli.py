@@ -1,7 +1,9 @@
 """`uv run social-scraper <command>` -- `uv run` supplies the venv, so no activation.
 
 init-db               create the operational tables
-login reddit|x        open a visible browser to sign in once; the profile keeps it
+login reddit|x        open a visible browser to sign in once; the profile keeps it. It is
+                      also what lets X load signed in again after it locked the account;
+                      --start-over does so once X was stopped for locking it twice
 scrape [PLATFORM|all] one cycle, then export (skip with --no-export); first waits a
                       random 0-20% of CYCLE_MINUTES, for schedulers -- --now skips it.
                       PLATFORM: reddit, x, stocktwits, tradingview, hfboards, bluesky,
@@ -71,7 +73,7 @@ from social_scraper.db.throttle_store import DbThrottleStore
 from social_scraper.export import export_to_lake
 from social_scraper.backfill import ArchiveFilter, ImportReport
 from social_scraper.hackernews import dumps as hn_dumps
-from social_scraper.models import LOGIN_PLATFORMS, PLATFORMS, REDDIT, X
+from social_scraper.models import LOGIN_PLATFORMS, PLATFORMS, REDDIT, X, X_PUBLIC
 from social_scraper.polymarket import store as polymarket_store
 from social_scraper.reddit import dumps
 from social_scraper.throttle import PERSON_STEP, name_pc, owed_steps, step_taken
@@ -106,6 +108,7 @@ from social_scraper.sports.wikidata import WikidataClient
 from social_scraper.stocktwits import dumps as stocktwits_dumps
 from social_scraper.symbols.universe import Universe
 from social_scraper.x import tweet_dumps
+from social_scraper.x.pace import START_OVER, describe, pace_for, read_state
 
 LOGIN_URLS = {REDDIT: "https://www.reddit.com/login/", X: "https://x.com/i/flow/login"}
 # devkit's `app` port for this project (base 8000 + slot 2 in its ports.toml). Under the
@@ -120,6 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("init-db")
     login = sub.add_parser("login")
     login.add_argument("platform", choices=LOGIN_PLATFORMS)
+    login.add_argument("--start-over", action="store_true")
     for name in ("scrape", "run"):
         cmd = sub.add_parser(name)
         cmd.add_argument("platform", nargs="?", default="all", choices=(*PLATFORMS, "all"))
@@ -236,21 +240,33 @@ def scrape_cycle(
     return report
 
 
-def lift_pause(settings: Settings, platform: str) -> None:
-    """After a sign-in by hand: end the pause that was waiting for it (`step_taken`).
+def lift_pause(settings: Settings, platform: str, start_over: bool = False) -> int:
+    """After a sign-in by hand: end the pause that was waiting for it (`step_taken`), and
+    start X's slow build-up from it (`x.pace`). The exit code.
 
-    Without it the scrape went on skipping X for up to `block_cooldown_max` after the
-    person had cleared the lock. The sign-in is saved in the profile either way, so a
-    database that is down costs only the wait."""
+    Nothing else ends that pause, so a database that is down is a failure to say aloud:
+    the sign-in is saved in the profile, but the scrape goes on skipping the platform."""
+    now = datetime.now(UTC)
     try:
         engine = repository.make_engine(settings.database_url)
         schema.create_all(engine)
-        lifted = step_taken(DbThrottleStore(engine), platform, datetime.now(UTC))
+        pace = pace_for(settings, platform, engine)
+        if pace is not None and not pace.logged_in(now, start_over):
+            print(
+                f"signed in, but {platform} stays off: it locked the account at the lowered "
+                f"pace too. To try again all the same: `{START_OVER}`"
+            )
+            return 1
+        lifted = step_taken(DbThrottleStore(engine), platform, now)
     except SQLAlchemyError as exc:
-        print(f"signed in, but {platform}'s pause could not be read: {type(exc).__name__}")
-        return
+        print(
+            f"signed in, but {platform}'s pause could not be lifted: {type(exc).__name__}. "
+            "Start the database and run this login again"
+        )
+        return 1
     if lifted:
-        print(f"{platform}'s pause is lifted; the next scrape tries it again")
+        print(f"{platform}'s pause is lifted; the next scrape due tries it again")
+    return 0
 
 
 def outcome_line(report: RunReport, path: Path) -> str:
@@ -321,7 +337,7 @@ def cmd_export(settings: Settings, engine: Engine, args: argparse.Namespace) -> 
 def cmd_status(settings: Settings, engine: Engine, args: argparse.Namespace) -> int:
     now = datetime.now(UTC)
     store = DbThrottleStore(engine)
-    for platform in PLATFORMS:
+    for platform in (*PLATFORMS, X_PUBLIC):
         hour = store.count_since(platform, now - timedelta(hours=1))
         day = store.count_since(platform, now - timedelta(days=1))
         block = store.get_block(platform)
@@ -331,6 +347,9 @@ def cmd_status(settings: Settings, engine: Engine, args: argparse.Namespace) -> 
             else ""
         )
         print(f"{platform}: {hour} requests last hour, {day} last day{paused}")
+    account = read_state(engine, X)
+    if account is not None:
+        print(f"x {describe(account, now)}")
     with engine.connect() as conn:
         for table, count in repository.table_counts(conn).items():
             print(f"  {table}: {count}")
@@ -525,8 +544,7 @@ def main(argv: list[str] | None = None) -> int:
         open_for_login(
             settings.profile_dir(args.platform), settings.browser_channel, LOGIN_URLS[args.platform]
         )
-        lift_pause(settings, args.platform)
-        return 0
+        return lift_pause(settings, args.platform, args.start_over)
     if args.command == "dashboard":
         dashboard.serve(
             dashboard.dashboard_engine(settings.database_url), settings.logs_dir, args.port

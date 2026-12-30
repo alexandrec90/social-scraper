@@ -2,13 +2,16 @@
 
 X is the platform that bans, so it gets the thinnest budget (see `Settings.x_*`):
 one page load is one search or one profile visit, followed by a handful of slow,
-jittered scrolls, and a cycle is `X_PAGES_PER_CYCLE` of those. Tweets come from the
+jittered scrolls, and most cycles make none at all (`x/pace.py`). Tweets come from the
 data the page loads for itself (GraphQL XHRs and the server-streamed first page) --
 never from the DOM.
 
-Search needs a signed-in profile; profile timelines do not (verified 2026-09-28: a
-logged-out `x.com/<handle>` streams its latest tweets). So with no login the scraper
-still follows `X_SEED_ACCOUNTS` and anything already tracked -- no account at risk.
+Search needs a signed-in profile; profile timelines do not (verified 2026-09-28 and again
+2026-12-29: a logged-out `x.com/<handle>` streams its latest tweets, 5 of them). So X is
+crawled twice, each with a browser profile and throttle of its own: signed in (`models.X`)
+for searches only, and signed out (`models.X_PUBLIC`) for timelines, which put no account
+at risk. A signed-out reader X asks to sign in stops there (`XPlan.signed_in`): the
+timelines are never read with the account instead.
 
 What gets stored:
 - every search result (the query chose them, so they are on-topic);
@@ -42,9 +45,9 @@ from social_scraper.throttle import (
     PERSON_STEP,
     RATE_LIMITED,
     TIMED_OUT,
-    CircuitOpen,
     OutOfTime,
     Throttle,
+    ThrottleStop,
 )
 from social_scraper.x import accounts, discovery
 from social_scraper.x.parse import X_BASE, parse_payloads
@@ -101,12 +104,18 @@ MAX_EMPTY_VISITS = 2
 EMPTY_STREAK_PREFIX = "x:empty_timeline_streak:"
 EMPTY_SEARCH_STREAK_PREFIX = "x:empty_search_streak:"
 EMPTY_VISITS_PREFIX = "x:empty_visits:"
-# When a load last captured anything (or X said an account is gone: X working). A crawl
-# whose cycles have captured nothing for `DROUGHT` fails the scrape, whatever each cycle
-# made of its own loads: from 2026-12-10 every cycle's first load came back empty, the
-# breaker paused X on it, and each run was reported as skipped for four days.
-LAST_CAPTURE_PREFIX = "x:last_capture:"
+# When the first cycle since the last capture loaded pages and captured nothing; empty
+# once a load captures (or X says an account is gone: X working). A crawl still capturing
+# nothing `DROUGHT` after that fails the scrape, whatever each cycle made of its own loads:
+# from 2026-12-10 every cycle's first load came back empty, the breaker paused X on it, and
+# each run was reported as skipped for four days. Counted from the first empty cycle, not
+# from the last capture: X has quiet days on purpose (`x/pace.py`), and one empty page
+# after such a day is one empty page. For the same reason it takes `DRY_CYCLES` empty
+# cycles as well: two on either side of a quiet day are 24 h apart with nothing between.
+# Kept as "<time> <empty cycles so far>".
+DRY_SINCE_PREFIX = "x:dry_since:"
 DROUGHT = timedelta(hours=24)
+DRY_CYCLES = 3
 
 
 def graphql_filter(ops: tuple[str, ...]) -> Callable[[str], bool]:
@@ -157,6 +166,8 @@ class XPlan:
     search_share: float = 0.4
     max_tracked: int = 150
     min_followers: int = 500
+    # False for the signed-out crawl, where a login wall is X refusing it.
+    signed_in: bool = True
 
 
 class XCrawler:
@@ -181,6 +192,14 @@ class XCrawler:
         self.clock = clock
         self.stats = XRunStats()
         self.captured = False
+        # Signed in and out fail apart: one capturing says nothing about the other.
+        self.dry_key = DRY_SINCE_PREFIX + self.accounts_table.name
+        # The outcomes only waiting answers, a notice while the breaker still can. Signed
+        # out a challenge is one too: there is no account for a person to unlock.
+        self.waits: tuple[str, ...] = (RATE_LIMITED,)
+        if not plan.signed_in:
+            self.dry_key += ":public"
+            self.waits = (RATE_LIMITED, CHALLENGED)
 
     def queries(self, n: int) -> list[tuple[str, bool]]:
         """`n` searches as `(query, latest)`; records whatever rotation state it needs."""
@@ -209,12 +228,13 @@ class XCrawler:
         log.info("x cycle: %d searches, %d timelines", len(searches), len(visits))
         try:
             self._execute([*searches, *visits])
-        except CircuitOpen as exc:
+        except ThrottleStop as exc:
             if not self.stats.requests:
                 raise
-            # This cycle's own failed load paused X: the pause ends the cycle, but what
-            # the cycle found -- a layout streak among it -- is still reported. Raised,
-            # it was a skip that discarded the streak's error (2026-12-10 on).
+            # This cycle's own failed load paused X, or its visit's loads are spent: that
+            # ends the cycle, but what the cycle found -- a layout streak among it -- is
+            # still reported. Raised, it was a skip that discarded the streak's error
+            # (2026-12-10 on).
             self.stats.notices.append(str(exc))
         finally:
             self.reconcile()
@@ -224,19 +244,20 @@ class XCrawler:
     def judge_drought(self) -> None:
         """An error once the cycles have loaded pages for `DROUGHT` and captured nothing.
 
-        The clock starts at the first such cycle, so a fresh database is not a drought.
-        A cycle that loaded nothing (paused before its first load) says nothing either way.
+        The clock starts at the first such cycle, so neither a fresh database nor a quiet
+        day is a drought. A cycle that loaded nothing (paused before its first load, or
+        between visits) says nothing either way.
         """
         if self.captured or not self.stats.requests:
             return
-        now, key = self.clock(), LAST_CAPTURE_PREFIX + self.accounts_table.name
+        now = self.clock()
         with self.engine.begin() as conn:
-            last = repository.get_state(conn, key)
-            if last is None:
-                repository.set_state(conn, key, now.isoformat(), now)
-                return
-        since = datetime.fromisoformat(last)
-        if now - since >= DROUGHT:
+            dry = repository.get_state(conn, self.dry_key) or f"{now.isoformat()} 0"
+            started, _, seen = dry.partition(" ")
+            cycles = int(seen) + 1
+            repository.set_state(conn, self.dry_key, f"{started} {cycles}", now)
+        since = datetime.fromisoformat(started)
+        if now - since >= DROUGHT and cycles >= DRY_CYCLES:
             hours = int((now - since).total_seconds() // 3600)
             self.stats.errors.append(
                 f"error: no X load has captured anything for {hours} h, since "
@@ -279,7 +300,7 @@ class XCrawler:
                     if self.throttle.failing():
                         return
                     continue
-                if exc.outcome == RATE_LIMITED and self.throttle.notice(RATE_LIMITED):
+                if exc.outcome in self.waits and self.throttle.notice(exc.outcome):
                     # The breaker has paused X for a backoff that doubles with the day's
                     # failed loads, and only that wait lifts the limit; one the longest
                     # pause has to answer, or right after a pause, is an error.
@@ -430,14 +451,16 @@ class XCrawler:
         )
         self.stats.requests += 1
         outcome, detail = classify(result)
+        if not self.plan.signed_in and outcome in (LOGIN_REQUIRED, CHALLENGED):
+            outcome, detail = CHALLENGED, "X asks for a sign-in to show this page signed out"
         # X answering "this account is gone" is X working: no strike against the platform.
-        self.throttle.record(OK if outcome == UNAVAILABLE else outcome, kind, result.status, detail)
+        recorded = OK if outcome == UNAVAILABLE else outcome
+        detail = self.throttle.record(recorded, kind, result.status, detail)
         if outcome in (OK, UNAVAILABLE):
             self.captured = True
-            now = self.clock()
             with self.engine.begin() as conn:
-                key = LAST_CAPTURE_PREFIX + self.accounts_table.name
-                repository.set_state(conn, key, now.isoformat(), now)
+                if repository.get_state(conn, self.dry_key):
+                    repository.set_state(conn, self.dry_key, "", self.clock())
         if outcome != OK:
             raise FetchFailed(outcome, f"{detail} <- {url}")
         return result

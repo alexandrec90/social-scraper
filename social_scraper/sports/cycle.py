@@ -30,7 +30,7 @@ from social_scraper import launch
 from social_scraper.feeds import FeedRunStats
 from social_scraper.fetch import Browser, LaunchTimedOut
 from social_scraper.hfboards import scraper as hfboards_scraper
-from social_scraper.models import BLUESKY, HFBOARDS, REDDIT, X
+from social_scraper.models import BLUESKY, HFBOARDS, REDDIT, X, X_PUBLIC
 from social_scraper.reddit.scraper import RedditOptions, RedditRunStats, RedditScraper
 from social_scraper.sports import discover, registry
 from social_scraper.sports.leagues import League, load_leagues, subreddit_leagues
@@ -42,6 +42,7 @@ from social_scraper.sports.wikidata import WikidataClient
 from social_scraper.sports.x import SportsXPlan, SportsXScraper
 from social_scraper.throttle import Policy, Throttle, ThrottleStop
 from social_scraper.x import accounts
+from social_scraper.x import pace as x_pace
 from social_scraper.x.scraper import XRunStats
 
 log = logging.getLogger(__name__)
@@ -126,11 +127,16 @@ def crawl_reddit(
     return stats
 
 
-def x_plan(settings: Settings, leagues: tuple[League, ...]) -> SportsXPlan:
+def x_plan(
+    settings: Settings, leagues: tuple[League, ...], signed_in: bool = True
+) -> SportsXPlan:
+    """Searches for the account, or timelines signed out; the throttle's pace ends the
+    crawl when the visit has fewer loads left than `sports_x_pages_per_cycle`."""
     return SportsXPlan(
         pages=settings.sports_x_pages_per_cycle,
         scrolls=settings.x_scrolls_per_page,
-        search_share=settings.x_search_share,
+        search_share=1.0 if signed_in else 0.0,
+        signed_in=signed_in,
         max_tracked=settings.sports_x_max_tracked_accounts,
         min_followers=settings.sports_x_min_followers,
         leagues=leagues,
@@ -149,7 +155,7 @@ def crawl_x(
     with engine.begin() as conn:
         accounts.add_seeds(conn, seeds, now, schema.sports_x_accounts)
     ingestor = SportsIngestor(engine, ctx.matcher)
-    plan = x_plan(settings, ctx.leagues)
+    plan = x_plan(settings, ctx.leagues, signed_in=throttle.policy.platform != X_PUBLIC)
     return SportsXScraper(browser, throttle, ingestor, engine, plan).run()
 
 
@@ -180,6 +186,7 @@ def crawl_bluesky(
 CRAWLS: dict[str, Callable[..., Any]] = {
     REDDIT: crawl_reddit,
     X: crawl_x,
+    X_PUBLIC: crawl_x,
     HFBOARDS: crawl_hfboards,
     BLUESKY: crawl_bluesky,
 }
@@ -189,7 +196,7 @@ def nothing_to_do(settings: Settings, platform: str, ctx: SportsContext) -> str 
     """Why `platform` has no sports crawl this cycle by configuration, or None."""
     if platform == REDDIT and settings.sports_reddit_subs_per_cycle <= 0:
         return "SPORTS_REDDIT_SUBS_PER_CYCLE is 0"
-    if platform == X and settings.sports_x_pages_per_cycle <= 0:
+    if platform in (X, X_PUBLIC) and settings.sports_x_pages_per_cycle <= 0:
         return "SPORTS_X_PAGES_PER_CYCLE is 0"
     if platform == HFBOARDS and not any(lg.hfboards_forums for lg in ctx.leagues):
         return "no league lists `hfboards_forums`"
@@ -209,7 +216,11 @@ def run_platform(
     policy_for: PolicyFor,
 ) -> dict[str, Any]:
     """Crawl one platform for sports; everything that goes wrong lands in the dict."""
-    throttle = Throttle(policy_for(settings, platform), DbThrottleStore(engine))
+    throttle = Throttle(
+        policy_for(settings, platform),
+        DbThrottleStore(engine),
+        pace=x_pace.pace_for(settings, platform, engine),
+    )
     idle = nothing_to_do(settings, platform, ctx)
     if idle:
         return {"skipped": idle}

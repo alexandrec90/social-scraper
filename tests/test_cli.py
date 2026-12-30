@@ -950,5 +950,37 @@ def test_a_login_with_the_database_down_still_counts(settings, monkeypatch, caps
         raise OperationalError("select 1", {}, Exception("refused"))
 
     monkeypatch.setattr(cli.repository, "make_engine", down)
-    cli.lift_pause(settings, X)
-    assert "signed in, but x's pause could not be read: OperationalError" in capsys.readouterr().out
+    # Not a success: only this command ends the pause, so X would stay off, unexplained.
+    assert cli.lift_pause(settings, X) == 1
+    out = capsys.readouterr().out
+    assert "signed in, but x's pause could not be lifted: OperationalError" in out
+    assert "run this login again" in out
+
+
+def test_a_login_does_not_restart_an_account_stopped_for_good(
+    settings, engine, monkeypatch, capsys
+):
+    from social_scraper.throttle import PERSON_STEP
+
+    now, store = datetime.now(UTC), DbThrottleStore(engine)
+    pace = cli.pace_for(settings, X, engine)
+    state = pace.load(now)
+    state.stopped, state.locked_at = True, now.isoformat()
+    pace.save(state, now)
+    store.set_block(X, Block(now, f"locked -- {PERSON_STEP} decide", 1), now)
+    monkeypatch.setattr(cli.repository, "make_engine", lambda url: engine)
+    assert cli.lift_pause(settings, X) == 1
+    assert "--start-over" in capsys.readouterr().out
+    assert store.get_block(X).reason
+    assert cli.lift_pause(settings, X, start_over=True) == 0
+    assert store.get_block(X).reason is None
+    assert not cli.read_state(engine, X).stopped
+
+
+def test_status_says_how_the_account_is_paced(settings, engine, capsys):
+    pace = cli.pace_for(settings, X, engine)
+    pace.logged_in(datetime.now(UTC))
+    assert cmd_status(settings, engine, argparse.Namespace()) == 0
+    out = capsys.readouterr().out
+    assert "x signed in: up to 3 loads a day, building to 15" in out
+    assert "x_public: 0 requests last hour" in out

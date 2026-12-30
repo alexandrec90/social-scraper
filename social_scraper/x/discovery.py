@@ -169,9 +169,12 @@ def pick_symbols(
 
 
 def split_budget(pages: int, search_share: float, have_timelines: bool) -> tuple[int, int]:
-    """`(searches, timelines)` for a cycle. With nothing tracked yet, all search."""
+    """`(searches, timelines)` for a cycle. With nothing tracked yet, all search; with a
+    `search_share` of 0 (X signed out, which cannot search), never any."""
     if pages <= 0:
         return 0, 0
+    if search_share <= 0:
+        return 0, pages
     if not have_timelines:
         return pages, 0
     searches = max(1, round(pages * search_share))
