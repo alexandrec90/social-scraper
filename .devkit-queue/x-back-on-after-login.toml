@@ -1,0 +1,34 @@
+when = "green"
+on = "DESKTOP-B9FC8VP"
+agent = """
+Bring X back on this PC, the collector, once its owner has logged in. No code change is expected.
+
+Background. X kept locking the account the scraper signs in with. On 2026-12-29 X was
+paused here, for the time being, by adding SCRAPE_PLATFORMS (every platform but x) to the
+`.env` of the social-scraper checkout the scheduled scrape runs from,
+C:/Users/alexa/vs-code/social-scraper. The owner wants X back, at the slow pace of
+social_scraper/x/pace.py, and wants nothing to load X signed in until they have run
+`login x` themselves.
+
+1. Check that checkout has social_scraper/x/pace.py. Without it, removing the pause would
+   restart X at the old pace: stop and say so, and leave the pause in place.
+2. See whether the owner has logged in since: the `crawl_state` row with key `x:pace:x` in
+   the database, whose JSON value has a `login_at` later than 2026-12-29. Read it only;
+   never write it.
+3. If there is no such login, the login is the owner's to do, and never yours: do not type
+   in the window, solve a captcha, or record a login for them. When someone is at the PC,
+   run `uv run social-scraper login x` from that checkout, so the window opens for them, and
+   tell them it is X's sign-in, to be closed once their X home page shows with no lock
+   notice. If the window was closed without them signing in, or nobody is there, leave the
+   pause in place and report that X is still waiting on that login. A row written by a
+   window nobody used is not a login: say so in the report.
+4. Once the owner has logged in, remove the pause, from that checkout:
+   `python scripts/hooks/env-keys.py unset SCRAPE_PLATFORMS`. Never print the file's values,
+   and change no other key.
+
+Do not run a scrape of X by hand: its visits are drawn at random, and a day may have none.
+
+Finished: the owner has logged in, SCRAPE_PLATFORMS is gone from that `.env`, and
+`uv run social-scraper status` prints an `x signed in: up to 3 loads a day` line once the
+next scheduled scrape has run. checks/x-stays-unlocked.toml measures the next 14 days.
+"""

@@ -26,7 +26,7 @@ from social_scraper.db import repository, schema
 from social_scraper.db.throttle_store import DbThrottleStore
 from social_scraper.feeds import FeedRunStats
 from social_scraper.fetch import LaunchTimedOut, PageResult, Payload
-from social_scraper.models import BLUESKY, HFBOARDS, REDDIT, X
+from social_scraper.models import BLUESKY, HFBOARDS, REDDIT, X, X_PUBLIC
 from social_scraper.runner import policy_for
 from social_scraper.sports import cycle, registry
 from social_scraper.sports.cycle import VISITED_PREFIX, build_matcher, prepare, run_platform
@@ -34,6 +34,8 @@ from social_scraper.sports.leagues import LeagueConfigError, load_leagues, subre
 from social_scraper.sports.wikidata import TEAM, EntityRecord
 from social_scraper.throttle import Block
 from social_scraper.x import accounts
+
+pytestmark = pytest.mark.usefixtures("x_visit_due")
 
 LEAGUES = """
 [[league]]
@@ -65,14 +67,17 @@ def settings(tmp_path):
         domains="sports",
         sports_leagues_file=leagues,
         sports_reddit_subs_per_cycle=2,
-        sports_x_pages_per_cycle=2,
-        x_search_share=0.5,
+        sports_x_pages_per_cycle=1,
+        x_min_dwell_s=0,
+        x_max_dwell_s=0,
         reddit_min_delay_s=0,
         reddit_max_delay_s=0,
         reddit_active_hours="",
         x_active_hours="",
-        x_min_delay_s=0,
-        x_max_delay_s=0,
+        x_account_min_delay_s=0,
+        x_account_max_delay_s=0,
+        x_public_min_delay_s=0,
+        x_public_max_delay_s=0,
     )
 
 
@@ -168,7 +173,13 @@ def test_x_crawl_seeds_league_accounts_and_uses_the_sports_tables(engine, settin
     )
     result = run_platform(settings, X, engine, ctx, lambda p: browser, policy_for)
     assert "error" not in result, result
-    assert result["searches"] == 1 and result["timelines"] == 1
+    assert result["searches"] == 1 and result["timelines"] == 0
+    # The search met the seed's author first, so there are two rows for it until the
+    # placeholder's own profile is opened, which merges them.
+    for _ in range(2):
+        result = run_platform(settings, X_PUBLIC, engine, ctx, lambda p: browser, policy_for)
+        assert "error" not in result, result
+        assert result["searches"] == 0 and result["timelines"] == 1
     with engine.connect() as conn:
         rows = accounts.load(conn, schema.sports_x_accounts)
     assert [(r.user_id, r.status) for r in rows] == [("7", "seed")]
@@ -189,6 +200,7 @@ def test_crawl_functions_run_directly_against_a_context(engine, settings):
     assert stats.ingest.stored == 12 and not stats.errors
     browser = FakeBrowser()
     browser.default = PageResult(200, "https://x.com/search")  # no data captured
+    settings.sports_x_pages_per_cycle = 2
     x_stats = cycle.crawl_x(settings, ctx, engine, browser, throttle, now)
     assert x_stats.searches == 0 and x_stats.errors
 

@@ -86,9 +86,10 @@ def test_defaults_are_conservative():
     assert s.reddit_hourly_budget <= 90
     assert s.reddit_daily_budget <= 1000
     assert s.reddit_hours is not None  # Reddit rests overnight too
-    assert s.x_daily_budget <= 90
-    assert s.x_hourly_budget <= 8
-    assert s.x_min_delay_s >= 60
+    assert s.x_account_daily_budget <= 15
+    assert s.x_account_hourly_budget <= 6
+    assert s.x_account_min_delay_s >= 45
+    assert s.x_public_daily_budget <= 40
     assert s.block_cooldown_hours >= 24
     assert s.block_cooldown_max_hours >= s.block_cooldown_hours
     assert s.browser_headless is True  # passes Reddit and X once the UA is renamed (measured)
@@ -103,14 +104,19 @@ def _active_hours_per_day(hours: tuple[int, int] | None) -> int:
     return end - start if start < end else 24 - start + end
 
 
-def test_default_x_pace_fits_its_budgets():
-    # Budgets are a ceiling, not the pacing: a loop that hits the daily budget at 15:00
-    # goes quiet for the rest of the window and then bursts again at the reset.
-    s = settings()
-    cycles_per_hour = 60 / s.cycle_minutes
-    hourly = s.x_pages_per_cycle * cycles_per_hour
-    assert hourly <= s.x_hourly_budget
-    assert hourly * _active_hours_per_day(s.x_hours) <= s.x_daily_budget
+def test_an_env_written_for_the_old_x_pace_does_not_bring_it_back(monkeypatch):
+    # The collector's `.env` pinned every one of these on 2026-12-29.
+    before = settings()
+    for name, value in (
+        ("X_DAILY_BUDGET", "90"),
+        ("X_HOURLY_BUDGET", "8"),
+        ("X_PAGES_PER_CYCLE", "3"),
+        ("X_MIN_DELAY_S", "60"),
+        ("X_MAX_DELAY_S", "180"),
+        ("X_SEARCH_SHARE", "0.4"),
+    ):
+        monkeypatch.setenv(name, value)
+    assert settings() == before
 
 
 def _loads_per_cycle(s: Settings, platform: str) -> float:
