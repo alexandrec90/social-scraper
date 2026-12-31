@@ -1,0 +1,24 @@
+request = """
+Also, is there no way for agent to log in?
+
+(Answered: X's captcha or code stays the owner's; an agent can wait until no scrape is
+running, open the login window on the right PC's screen, and look at the result. Offered to
+try it.)
+
+please do
+"""
+symptom = """
+When X locked the account, the owner had to work out which PC to go to, open a terminal
+there and type the command. A window an agent starts over SSH is on no screen: SSH runs in
+Windows session 0.
+"""
+asked = "2026-12-30"
+# The collector PC: the only one whose screen the login window belongs on.
+on = "DESKTOP-B9FC8VP"
+# Everything up to the window itself, started the way an agent's call starts it. It opens
+# nothing, so it can be measured while the owner is using the PC.
+run = ["{python} {checkout}/scripts/open-login.py x --rehearse"]
+
+# 1 when what was started runs in the signed-in person's own session, on their screen.
+[measure.on_screen]
+min = 1
