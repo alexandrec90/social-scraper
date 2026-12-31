@@ -204,7 +204,10 @@ when the cycle failed -- database unreachable, browser crash, a platform errorin
 failed export -- and 0 when a platform was deliberately left alone (outside X active
 hours, budget spent, circuit breaker open). While X waits on something only you can do,
 such as unlocking its account, the `ok` line and the dashboard name that step and the PC
-to take it on; `login x` there takes it and ends the pause. It first waits a random 0-20% of
+to take it on; `login x` there takes it and ends the pause.
+`python scripts/open-login.py x --on HOST` opens that window on the PC's screen from any
+other PC, once no scrape is using the profile, and waits until it is closed; the sign-in and
+any captcha are still yours. `scrape` first waits a random 0-20% of
 `CYCLE_MINUTES`, so a fixed scheduler grid does not become a fixed request interval;
 `--now` skips the wait for a run by hand. No page load starts after three quarters of a
 cycle, counted from the scheduler's fire when devkit names it (`DEVKIT_FIRED_AT`) and
