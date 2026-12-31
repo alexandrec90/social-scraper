@@ -14,15 +14,11 @@ description: >-
 inputs:
   python-version:
     description: >-
-      Python version to install. The default is a floor, not this project's version —
-      devkit's `templates/` copy is copied verbatim rather than rendered (it is held
-      byte-identical to devkit's own by `test_setup_action_template_matches_devkits`),
-      so no project's `python_version` is ever substituted into it. A generated
-      project's gate passes its own version explicitly at every call site for exactly
-      that reason; a project that moves off 3.12 and relies on the default here would
-      provision the wrong interpreter without failing.
+      Python version to install. Every call site passes it explicitly; the default is the
+      same version, and moves with `[python] version` in `.devkit.toml`, so a caller that
+      forgets it cannot provision the wrong interpreter without failing.
     required: false
-    default: "3.12"
+    default: "3.14"
 
 runs:
   using: composite

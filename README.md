@@ -184,7 +184,7 @@ uv run social-scraper run           # forever, every CYCLE_MINUTES
 ```
 
 Run these from the checkout root in any shell, with no venv activated: `uv run` creates
-`.venv` from `uv.lock` on Python 3.12 (`.python-version`) the first time, and resyncs it
+`.venv` from `uv.lock` on Python 3.14 (`.python-version`) the first time, and resyncs it
 when the lock changes. A bare `python -m social_scraper` uses whatever `python` is on
 PATH, which has none of the dependencies.
 
