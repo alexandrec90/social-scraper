@@ -183,6 +183,16 @@ command = ["{python}", "scripts/login.py"]
 args = [{ name = "platform", kind = "text", default = "x", required = true }]
 
 [[scripts.run]]
+name = "open-login"
+description = "Open a platform's login window on the screen of the PC that runs the scraper, from any PC"
+command = ["{python}", "scripts/open-login.py"]
+args = [
+  { name = "platform", kind = "choice", choices = ["x", "reddit"], default = "x", required = true },
+  { name = "on", kind = "text", flag = "--on" },
+  { name = "rehearse", kind = "flag", flag = "--rehearse" },
+]
+
+[[scripts.run]]
 name = "notify"
 description = "Send a Windows toast notification (checks that task toasts work on this machine)"
 command = ["{python}", "scripts/notify.py"]

@@ -1,0 +1,29 @@
+request = """
+I logged on to x with your command. Is it ok?
+
+(It had run on DESKTOP-900MT6F; the scraper runs on DESKTOP-B9FC8VP. Offered: on a PC that
+does not run the scraper, `login` refuses to start and says so; and while a scrape is using
+the profile, it says "a scrape is running, try again in a few minutes" instead of a
+traceback.)
+
+Please do.
+"""
+symptom = """
+`uv run social-scraper login x` on a PC that does not run the scraper opened the window and
+took the sign-in, then failed on a database that PC does not have. Nothing said the login
+was saved where the scraper never looks.
+"""
+asked = "2026-12-25"
+# The PC it was run on by mistake.
+on = "DESKTOP-900MT6F"
+run = ["{python} {checkout}/checks/login_wrong_pc.py"]
+# Off while the owner has the scraper run on this PC: the login belongs here then.
+owner_switch = ["{python} {checkout}/checks/login_wrong_pc.py --switch"]
+
+# The real command, run here: 1 when it ended by itself, non-zero, naming this PC.
+[measure.refused]
+min = 1
+
+# 1 when it was still going after the time limit: a window is open, waiting for a sign-in.
+[measure.opened]
+max = 0

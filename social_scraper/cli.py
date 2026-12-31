@@ -1,7 +1,9 @@
 """`uv run social-scraper <command>` -- `uv run` supplies the venv, so no activation.
 
 init-db               create the operational tables
-login reddit|x        open a visible browser to sign in once; the profile keeps it
+login reddit|x        open a visible browser to sign in once; the profile keeps it. Refused
+                      on a PC devkit does not have run the scraper (--here overrides) and
+                      while a scrape has the profile open
 scrape [PLATFORM|all] one cycle, then export (skip with --no-export); first waits a
                       random 0-20% of CYCLE_MINUTES, for schedulers -- --now skips it.
                       PLATFORM: reddit, x, stocktwits, tradingview, hfboards, bluesky,
@@ -120,6 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("init-db")
     login = sub.add_parser("login")
     login.add_argument("platform", choices=LOGIN_PLATFORMS)
+    login.add_argument("--here", action="store_true")
     for name in ("scrape", "run"):
         cmd = sub.add_parser(name)
         cmd.add_argument("platform", nargs="?", default="all", choices=(*PLATFORMS, "all"))
@@ -520,7 +523,12 @@ def main(argv: list[str] | None = None) -> int:
         settings.browser_minimized = False  # --headed is for watching the window
     if args.command == "login":
         from social_scraper.browser import open_for_login
+        from social_scraper.signin import refusal
 
+        why_not = refusal(args.platform, settings.profile_dir(args.platform), here=args.here)
+        if why_not:
+            print(why_not)
+            return 1
         print(f"Sign in to {args.platform} in the window that opens, then close it.")
         open_for_login(
             settings.profile_dir(args.platform), settings.browser_channel, LOGIN_URLS[args.platform]

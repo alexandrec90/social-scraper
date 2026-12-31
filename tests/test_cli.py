@@ -928,6 +928,8 @@ def test_main_login_opens_the_profile_and_lifts_the_pause(tmp_path, monkeypatch,
     url = f"sqlite:///{(tmp_path / 'db.sqlite').as_posix()}"
     opened = {}
     monkeypatch.setenv("DATABASE_URL", url)
+    # Not this machine's own devkit, which may have the scraper run elsewhere (`signin`).
+    monkeypatch.setenv("DEVKIT_DIR", str(tmp_path / "no-devkit"))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         "social_scraper.browser.open_for_login",

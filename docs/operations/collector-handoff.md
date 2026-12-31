@@ -96,6 +96,10 @@ machine has a profile of its own and what the login command is:
   and tracked accounts' timelines are read, since timelines work logged out.
 - `uv run social-scraper login reddit`: optional, because Reddit is read anonymously.
 
+`login` refuses on a PC that devkit does not have run the scraper
+(`logs/collectors.machine.json` in devkit's checkout). To sign in on the receiver before
+devkit has assigned it, add `--here`. It also refuses while a scrape has the profile open.
+
 A profile left from this machine's last turn may still be signed in. If X search shows
 as skipped in `logs/scrape-run.json`, that session has expired. Running logged out is a
 supported mode, not a failure: X's login wall on a search is a notice, and the scrape
