@@ -16,7 +16,9 @@ from social_scraper.db.repository import dialect_insert
 from social_scraper.models import as_utc
 from social_scraper.throttle import Block
 
-REQUEST_LOG_RETENTION_DAYS = 14
+# Longer than any budget looks back: `checks/x-stays-unlocked.toml` measures weeks of X from
+# this log, and 14 days had already lost the loads before X's first lock (2026-12-18).
+REQUEST_LOG_RETENTION_DAYS = 90
 
 
 class DbThrottleStore:

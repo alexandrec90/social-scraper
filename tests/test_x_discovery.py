@@ -140,3 +140,7 @@ def test_split_budget():
     assert split_budget(8, 0.4, have_timelines=False) == (8, 0)
     assert split_budget(1, 0.1, have_timelines=True) == (1, 0)
     assert split_budget(0, 0.5, have_timelines=True) == (0, 0)
+    assert split_budget(4, 1.0, have_timelines=True) == (4, 0)
+    # Signed out, X cannot search: not even to find the first accounts.
+    assert split_budget(4, 0.0, have_timelines=True) == (0, 4)
+    assert split_budget(4, 0.0, have_timelines=False) == (0, 4)

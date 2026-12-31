@@ -93,7 +93,9 @@ list in `logs/handoff.json` name, for each of `models.LOGIN_PLATFORMS`, whether 
 machine has a profile of its own and what the login command is:
 
 - `uv run social-scraper login x`: until then, X search is skipped and only the seed
-  and tracked accounts' timelines are read, since timelines work logged out.
+  and tracked accounts' timelines are read. Those are always read signed out, from the
+  `x_public` profile, which needs no login. X's visits and slow build-up (`x:pace:*` in
+  `crawl_state`) travel with the database, as the account they protect does.
 - `uv run social-scraper login reddit`: optional, because Reddit is read anonymously.
 
 `login` refuses on a PC that devkit does not have run the scraper

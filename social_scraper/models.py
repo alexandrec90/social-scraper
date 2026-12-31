@@ -14,6 +14,10 @@ from typing import Any
 
 REDDIT = "reddit"
 X = "x"
+# X read signed out: the profile timelines, in a browser profile and under a throttle of
+# their own, so that only searches use the account. Not in `PLATFORMS`: crawling `X` crawls
+# both, and every post either finds is stored as `X`.
+X_PUBLIC = "x_public"
 STOCKTWITS = "stocktwits"
 TRADINGVIEW = "tradingview"
 HFBOARDS = "hfboards"
