@@ -34,7 +34,9 @@ def refused(code: int, output: str, host: str) -> bool:
 
 def end_tree(proc: subprocess.Popen) -> None:
     """End the command and the Chrome under it, which would hold the profile."""
-    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False)
+    subprocess.run(
+        ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False
+    )
     proc.wait(timeout=10)
 
 

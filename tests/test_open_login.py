@@ -162,9 +162,7 @@ def test_a_window_left_open_is_neither_success_nor_failure(tool, monkeypatch, ca
 
 
 @pytest.mark.parametrize(("session", "printed"), [(1, "on_screen = 1"), (0, "on_screen = 0")])
-def test_a_rehearsal_says_whether_it_reached_a_screen(
-    tool, monkeypatch, capsys, session, printed
-):
+def test_a_rehearsal_says_whether_it_reached_a_screen(tool, monkeypatch, capsys, session, printed):
     task_that(tool, monkeypatch, {"session": session, "code": 0})
     monkeypatch.setattr(tool.signin, "in_use", lambda profile: True)  # not waited for
     assert tool.main(["x", "--rehearse"]) == 0
