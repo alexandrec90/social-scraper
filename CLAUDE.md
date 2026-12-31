@@ -7,7 +7,7 @@ Polymarket) into data-lake
 
 | Layer | Choice |
 | --- | --- |
-| Language | Python 3.12 |
+| Language | Python 3.14 |
 | Database | PostgreSQL |
 | Data lake (bronze) | Hive-partitioned Parquet on S3-compatible storage, read via DuckDB |
 | Container | Docker + Docker Compose |

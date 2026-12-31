@@ -55,7 +55,7 @@ jobs:
       # running it under the synced project would hide a third-party import creeping in.
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Drift check
         # DEVKIT_DIR must be set: it is what the checkout step above exists to provide.
         # Unset, this exits 0 with "nothing to do (skipping)" before the project has
@@ -75,7 +75,7 @@ jobs:
         with:
           # Explicit at every call site: the action is copied from devkit verbatim
           # rather than rendered, so its own default cannot know this project's version.
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Run every hook over the whole repo
         # The same hooks `.pre-commit-config.yaml` runs locally, so a contributor who has
         # not run `pre-commit install` cannot land what the gate would have caught.
@@ -173,7 +173,7 @@ jobs:
         with:
           # Explicit at every call site: the action is copied from devkit verbatim
           # rather than rendered, so its own default cannot know this project's version.
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Application suite (this shard's files)
         # `--only`: the named files and nothing else, so the contract tests run once,
         # in whichever shard holds them, rather than in both.
@@ -216,7 +216,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-python-env
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Google Chrome
         # The scrape launches the installed Chrome (`BROWSER_CHANNEL=chrome`), which the
         # ubuntu-latest image ships; no Playwright browser download is needed. Printed so

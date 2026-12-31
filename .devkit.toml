@@ -17,14 +17,13 @@ app = "social_scraper/"
 tests = "tests/"
 unit_tests = "tests"
 
-# The interpreter this project is pinned to — the same version `pyproject.toml`'s
-# `requires-python`, mypy and ruff's `target-version` carry. A lockfile pins the
-# packages but never the interpreter, so `worktree.py provision` built an ephemeral
-# box's .venv from whatever Python happened to run it — the workstation default,
-# which is a newer release than this on most machines. Keep this in step when you
-# move the version elsewhere.
+# The interpreter this project is pinned to: the same version `.python-version`, the
+# Dockerfile and the workflows carry. `pyproject.toml`'s `requires-python`, mypy and
+# ruff's `target-version` are the floor instead, and stay behind it. A lockfile pins the
+# packages but never the interpreter, so each tree's .venv is built from this. Keep it in
+# step when you move the version elsewhere.
 [python]
-version = "3.12"
+version = "3.14"
 
 # The PreToolUse Bash output cap. `enforce-capped-bash.py` blocks an uncapped Bash
 # call and quotes `max_bytes` in the reason; `invoke-capped.py` applies it. One

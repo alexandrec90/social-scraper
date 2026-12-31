@@ -38,9 +38,7 @@ updates:
           - "minor"
           - "patch"
 
-  # The base image in the Dockerfile. Compose service images (postgres, redis, …)
-  # are pinned to the majors production runs and are bumped deliberately, not by
-  # bot, so they are not listed here.
+  # The base image in the Dockerfile.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -48,12 +46,46 @@ updates:
     assignees:
       - alexandrec90
     ignore:
-      # A Python base-image bump reads as semver-MINOR (3.12 -> 3.14), so it would
-      # sail straight through the auto-merge classifier — while uv.lock is resolved
-      # for 3.12 and the PR Gate runs 3.12, neither
-      # of which the image bump touches, and no gate job builds the image at all.
-      # The runtime moves together with the lock and the workflows, deliberately.
+      # A Python base-image bump reads as semver-MINOR (3.14 -> 3.15), so it would sail
+      # straight through auto-merge, while `.devkit.toml` and the workflows stay on the old
+      # version. The runtime moves everywhere at once, deliberately.
       - dependency-name: "python"
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
+
+  # The service images in docker-compose.yml. Never a major: auto-merge takes what the
+  # gate passes, and a database major has to carry its data across in a session of its own.
+  # The vendored `test_ci_workflow_contract.py` fails this entry without the `ignore`.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    assignees:
+      - alexandrec90
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+
+  # The hook revs in .pre-commit-config.yaml. One group, by pattern and not by
+  # `update-types`: Dependabot cannot read the `v` a rev starts with as a version, so it
+  # cannot tell a major from a patch, and a hook's major arrives in this group too.
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    assignees:
+      - alexandrec90
+    groups:
+      hooks:
+        patterns:
+          - "*"
+    ignore:
+      # devkit's rev moves with the adoption, together with the vendored files.
+      - dependency-name: "*devkit*"

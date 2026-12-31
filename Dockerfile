@@ -4,7 +4,7 @@
 # is several hundred MB and the runtime never imports it — baking the full dev
 # extras into the shipped image inflates it several-fold for no benefit.
 
-FROM python:3.12-slim AS base
+FROM python:3.14-slim AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
